@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Grimoire — Infinite Canvas</title>
+  <link rel="manifest" href="./manifest.json" />
+  <meta name="theme-color" content="#f3f4f6" />
+  <link rel="stylesheet" href="./styles.css" />
+  <!-- Бібліотеки для експорту PNG/PDF (опційно працюють онлайн/після кешування, є fallback без них) -->
+  <script defer src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+  <!-- Google Identity Services для Google Drive -->
+  <script async defer src="https://accounts.google.com/gsi/client"></script>
+</head>
+<body>
+  <!-- ЗАСТАВКА -->
+  <div id="splash-screen" class="splash-screen">
+    <div class="splash-card">
+      <div class="splash-logo-wrap" id="splash-logo-wrap"></div>
+      <h1 class="splash-title">Grimoire — Infinite Canvas</h1>
+      <p class="splash-sub" id="splash-sub">made by Eisgrim</p>
+      <span class="splash-ver" id="splash-ver">v1.0</span>
+    </div>
+  </div>
+
+  <!-- МЕНЮ ПОЛОТЕН -->
+  <section id="menu-view" class="menu-view hidden">
+    <header class="menu-header">
+      <div class="menu-brand">
+        <span class="brand-logo" id="menu-brand-logo"></span>
+        <div>
+          <h2>Grimoire — Infinite Canvas</h2>
+          <small id="menu-subtitle">made by Eisgrim · v1.0</small>
+        </div>
+      </div>
+
+      <div class="menu-controls">
+        <select id="lang-select" class="ui-select" aria-label="Language">
+          <option value="en">English</option>
+          <option value="uk">Українська</option>
+          <option value="ja">日本語</option>
+          <option value="es">Español</option>
+        </select>
+
+        <button id="menu-theme-btn" class="ui-btn" title="Theme">◐</button>
+        <button id="gdrive-btn" class="ui-btn" data-i18n="driveBtn">Google Drive</button>
+        <button id="create-canvas-btn" class="ui-btn primary" data-i18n="newCanvas">+ New Canvas</button>
+      </div>
+    </header>
+
+    <main class="menu-body">
+      <div id="canvas-list" class="canvas-list"></div>
+    </main>
+  </section>
+
+  <!-- РОБОЧЕ ПОЛОТНО -->
+  <section id="workspace-view" class="workspace-view hidden">
+    <!-- Головна панель інструментів (строго зліва направо за ТЗ) -->
+    <header id="main-toolbar" class="main-toolbar">
+      <button class="tb-btn tb-logo" id="tb-home" title="Menu"></button>
+
+      <button class="tb-btn" id="tb-new-block" data-i18n-title="toolNewBlock">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="3" y="3" width="18" height="18" rx="3"></rect>
+          <path d="M12 8v8M8 12h8"></path>
+        </svg>
+      </button>
+
+      <div class="tb-dropdown-anchor">
+        <button class="tb-btn" id="tb-shapes" data-i18n-title="toolShapes">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="10" width="9" height="9" rx="1"></rect>
+            <circle cx="16" cy="8" r="5"></circle>
+          </svg>
+        </button>
+      </div>
+
+      <button class="tb-btn" id="tb-table" data-i18n-title="toolTable">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+          <path d="M3 10h18M3 15h18M9 4v16M15 4v16"></path>
+        </svg>
+      </button>
+
+      <button class="tb-btn" id="tb-connect" data-i18n-title="toolConnect">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="6" cy="18" r="3"></circle>
+          <circle cx="18" cy="6" r="3"></circle>
+          <path d="M8.5 15.5L15.5 8.5M12 6h6v6"></path>
+        </svg>
+      </button>
+
+      <button class="tb-btn" id="tb-image" data-i18n-title="toolImage">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+          <circle cx="8.5" cy="9.5" r="1.5"></circle>
+          <path d="M21 16l-5-5-4 4-3-3-6 6"></path>
+        </svg>
+      </button>
+
+      <div class="tb-dropdown-anchor">
+        <button class="tb-btn" id="tb-templates" data-i18n-title="toolTemplates">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="4" y="4" width="16" height="16" rx="2"></rect>
+            <path d="M4 9h16M10 9v11"></path>
+          </svg>
+        </button>
+      </div>
+
+      <button class="tb-btn" id="tb-paperclip" data-i18n-title="toolPaperclip">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path>
+        </svg>
+      </button>
+
+      <button class="tb-btn" id="tb-theme" data-i18n-title="toolTheme">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+        </svg>
+      </button>
+
+      <button class="tb-btn" id="tb-locate" data-i18n-title="toolLocate">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M12 21s-6-5.686-6-10a6 6 0 1 1 12 0c0 4.314-6 10-6 10z"></path>
+          <circle cx="12" cy="11" r="2"></circle>
+        </svg>
+      </button>
+
+      <div class="tb-zoom-group">
+        <button class="tb-btn" id="tb-zoom-out">−</button>
+        <button class="tb-zoom-label" id="tb-zoom-reset">100%</button>
+        <button class="tb-btn" id="tb-zoom-in">+</button>
+      </div>
+
+      <button class="tb-btn" id="tb-export" data-i18n-title="toolExport">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+          <polyline points="7 10 12 15 17 10"></polyline>
+          <line x1="12" y1="15" x2="12" y2="3"></line>
+        </svg>
+      </button>
+    </header>
+
+    <!-- Плаваюча панель форматування тексту (з'являється при редагуванні тексту блока) -->
+    <div id="richtext-bar" class="floating-panel richtext-bar hidden">
+      <select id="rt-font" class="rt-select">
+        <option value="system-ui, sans-serif">Sans</option>
+        <option value="Georgia, serif">Serif</option>
+        <option value="'Courier New', monospace">Mono</option>
+      </select>
+      <select id="rt-size" class="rt-select">
+        <option value="2">12px</option>
+        <option value="3" selected>15px</option>
+        <option value="4">18px</option>
+        <option value="5">22px</option>
+        <option value="6">28px</option>
+      </select>
+      <button class="rt-btn" data-cmd="bold"><b>B</b></button>
+      <button class="rt-btn" data-cmd="italic"><i>I</i></button>
+      <button class="rt-btn" data-cmd="underline"><u>U</u></button>
+      <button class="rt-btn" data-cmd="strikeThrough"><s>S</s></button>
+      <input type="color" id="rt-color" class="rt-color" value="#111827" title="Text color" />
+      <button class="rt-btn" data-cmd="justifyLeft">≡</button>
+      <button class="rt-btn" data-cmd="justifyCenter">≣</button>
+      <button class="rt-btn" data-cmd="insertUnorderedList">•</button>
+    </div>
+
+    <!-- Випадаючі меню поверх полотна (не всередині панелі!) -->
+    <div id="shapes-popover" class="floating-panel canvas-dropdown hidden">
+      <button class="pop-item" data-shape="rect" data-i18n="shapeRect">Rectangle</button>
+      <button class="pop-item" data-shape="ellipse" data-i18n="shapeEllipse">Circle / Oval</button>
+      <button class="pop-item" data-shape="line" data-i18n="shapeLine">Line</button>
+      <button class="pop-item" data-shape="arrow" data-i18n="shapeArrow">Arrow</button>
+    </div>
+
+    <div id="templates-popover" class="floating-panel canvas-dropdown hidden">
+      <button class="pop-item" data-tpl="note" data-i18n="tplNote">Empty Note</button>
+      <button class="pop-item" data-tpl="checklist" data-i18n="tplChecklist">Checklist</button>
+      <button class="pop-item" data-tpl="twoCol" data-i18n="tplCard">Structured Card</button>
+    </div>
+
+    <!-- Безкінечне полотно -->
+    <div id="canvas-viewport" class="canvas-viewport">
+      <div id="canvas-world" class="canvas-world">
+        <svg id="connections-layer" class="connections-layer"></svg>
+        <div id="blocks-layer" class="blocks-layer"></div>
+      </div>
+    </div>
+
+    <!-- Undo / Redo у кутку (працює й для сенсорних екранів) -->
+    <div class="undo-pill">
+      <button id="btn-undo" class="ui-btn small" title="Ctrl+Z">↶</button>
+      <button id="btn-redo" class="ui-btn small" title="Ctrl+Y">↷</button>
+    </div>
+
+    <!-- Popover налаштувань блока (тільки через три крапки, без чорного фону) -->
+    <div id="block-settings-popover" class="floating-panel block-popover hidden"></div>
+
+    <!-- Popover налаштувань зображення -->
+    <div id="image-settings-popover" class="floating-panel block-popover hidden"></div>
+
+    <!-- Popover налаштувань фігури -->
+    <div id="shape-settings-popover" class="floating-panel block-popover hidden"></div>
+
+    <!-- Popover налаштувань таблиці -->
+    <div id="table-settings-popover" class="floating-panel block-popover hidden"></div>
+
+    <!-- Popover налаштувань зв'язку -->
+    <div id="conn-settings-popover" class="floating-panel block-popover hidden"></div>
+
+    <!-- Popover експорту -->
+    <div id="export-popover" class="floating-panel block-popover hidden"></div>
+
+    <!-- Popover вибору цільового блока для скріпки -->
+    <div id="paperclip-popover" class="floating-panel block-popover hidden"></div>
+  </section>
+
+  <!-- Модалка редагування іконки/назви полотна, Google Drive тощо -->
+  <div id="app-dialog" class="app-dialog hidden">
+    <div class="dialog-card" id="dialog-card"></div>
+  </div>
+
+  <input type="file" id="hidden-image-input" accept="image/jpeg,image/png,image/jpg" class="hidden" />
+  <input type="file" id="hidden-icon-input" accept="image/jpeg,image/png,image/jpg,image/webp" class="hidden" />
+
+  <script src="./i18n.js"></script>
+  <script src="./app.js"></script>
+</body>
+  </html>
