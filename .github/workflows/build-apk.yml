@@ -23,9 +23,14 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
+      - name: Download offline export libraries (html2canvas + jsPDF)
+        run: |
+          mkdir -p www/libs
+          curl -fsSL https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js -o www/libs/html2canvas.min.js
+          curl -fsSL https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js -o www/libs/jspdf.umd.min.js
+
       - name: Ensure logo in www
         run: |
-          mkdir -p www
           if [ ! -f www/logo.png ]; then
             if [ -f logo.png ]; then
               cp logo.png www/logo.png
@@ -41,63 +46,164 @@ jobs:
           npx cap add android
           npx cap sync android
 
-      - name: Generate Android App Icon from logo
+      - name: Configure Android Permissions, Share Intent & Icon
         run: |
           python3 -m pip install --quiet pillow
           python3 - << 'EOF'
-          import os
+          import os, glob
           from PIL import Image
 
+          # 1. AndroidManifest.xml: RECORD_AUDIO + ACTION_SEND Share Target
+          manifest_path = "android/app/src/main/AndroidManifest.xml"
+          with open(manifest_path, "r", encoding="utf-8") as f:
+              xml = f.read()
+
+          perms = (
+              '    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n'
+              '    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />\n'
+          )
+          if "android.permission.RECORD_AUDIO" not in xml:
+              xml = xml.replace("<application", perms + "<application", 1)
+
+          share_intent = (
+              '            <intent-filter>\n'
+              '                <action android:name="android.intent.action.SEND" />\n'
+              '                <category android:name="android.intent.category.DEFAULT" />\n'
+              '                <data android:mimeType="text/plain" />\n'
+              '                <data android:mimeType="image/*" />\n'
+              '            </intent-filter>\n'
+          )
+          if "android.intent.action.SEND" not in xml:
+              xml = xml.replace("</activity>", share_intent + "        </activity>", 1)
+
+          with open(manifest_path, "w", encoding="utf-8") as f:
+              f.write(xml)
+
+          # 2. Patch MainActivity.java for Android Share Bridge
+          java_files = glob.glob("android/app/src/main/java/**/MainActivity.java", recursive=True)
+          if java_files:
+              ma_path = java_files[0]
+              with open(ma_path, "r", encoding="utf-8") as f:
+                  src = f.read()
+              pkg_line = [l for l in src.splitlines() if l.startswith("package ")][0]
+              ma_code = f"""{pkg_line}
+
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.util.Base64;
+          import android.webkit.JavascriptInterface;
+          import com.getcapacitor.BridgeActivity;
+          import org.json.JSONObject;
+          import java.io.ByteArrayOutputStream;
+          import java.io.InputStream;
+
+          public class MainActivity extends BridgeActivity {{
+              private String pendingShareJson = null;
+
+              @Override
+              public void onCreate(Bundle savedInstanceState) {{
+                  super.onCreate(savedInstanceState);
+                  handleShareIntent(getIntent());
+                  if (getBridge() != null && getBridge().getWebView() != null) {{
+                      getBridge().getWebView().addJavascriptInterface(new Object() {{
+                          @JavascriptInterface
+                          public String consumeShare() {{
+                              String out = pendingShareJson;
+                              pendingShareJson = null;
+                              return out;
+                          }}
+                      }}, "GrimoireNative");
+                  }}
+              }}
+
+              @Override
+              protected void onNewIntent(Intent intent) {{
+                  super.onNewIntent(intent);
+                  setIntent(intent);
+                  handleShareIntent(intent);
+                  if (pendingShareJson != null && getBridge() != null && getBridge().getWebView() != null) {{
+                      getBridge().getWebView().post(() ->
+                          getBridge().getWebView().evaluateJavascript("window.handleGrimoireShare && window.handleGrimoireShare();", null)
+                      );
+                  }}
+              }}
+
+              private void handleShareIntent(Intent intent) {{
+                  if (intent == null || !Intent.ACTION_SEND.equals(intent.getAction())) return;
+                  try {{
+                      JSONObject obj = new JSONObject();
+                      String type = intent.getType();
+                      if ("text/plain".equals(type)) {{
+                          String txt = intent.getStringExtra(Intent.EXTRA_TEXT);
+                          if (txt != null) {{ obj.put("type", "text"); obj.put("data", txt); }}
+                      }} else if (type != null && type.startsWith("image/")) {{
+                          Uri uri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+                          if (uri != null) {{
+                              InputStream is = getContentResolver().openInputStream(uri);
+                              ByteArrayOutputStream buf = new ByteArrayOutputStream();
+                              byte[] b = new byte[8192];
+                              int n;
+                              while ((n = is.read(b)) != -1) buf.write(b, 0, n);
+                              is.close();
+                              String b64 = Base64.encodeToString(buf.toByteArray(), Base64.NO_WRAP);
+                              obj.put("type", "image");
+                              obj.put("data", "data:" + type + ";base64," + b64);
+                          }}
+                      }}
+                      if (obj.has("type")) pendingShareJson = obj.toString();
+                  }} catch (Exception ignored) {{}}
+              }}
+          }}
+          """
+              with open(ma_path, "w", encoding="utf-8") as f:
+                  f.write(ma_code)
+
+          # 3. Launcher Icons from www/logo.png
           logo_path = "www/logo.png"
-          if not os.path.exists(logo_path):
-              print("Logo not found, skipping icon generation")
-              exit(0)
+          if os.path.exists(logo_path):
+              img = Image.open(logo_path).convert("RGBA")
+              px = img.load()
+              for y in range(img.height):
+                  for x in range(img.width):
+                      r, g, b, a = px[x, y]
+                      if r > 225 and g > 225 and b > 225:
+                          px[x, y] = (r, g, b, 0)
+              bbox = img.getbbox()
+              if bbox:
+                  img = img.crop(bbox)
+              res_dir = "android/app/src/main/res"
 
-          img = Image.open(logo_path).convert("RGBA")
-          px = img.load()
-          w, h = img.size
-          for y in range(h):
-              for x in range(w):
-                  r, g, b, a = px[x, y]
-                  if r > 225 and g > 225 and b > 225:
-                      px[x, y] = (r, g, b, 0)
+              def fit_canvas(src, size, pad, bg=None):
+                  canvas = Image.new("RGBA", (size, size), bg if bg else (0, 0, 0, 0))
+                  inner = int(size * (1 - 2 * pad))
+                  c = src.copy()
+                  c.thumbnail((inner, inner), Image.Resampling.LANCZOS)
+                  canvas.paste(c, ((size - c.width) // 2, (size - c.height) // 2), c)
+                  return canvas
 
-          bbox = img.getbbox()
-          if bbox:
-              img = img.crop(bbox)
+              for dpi, sz in {"mdpi": 108, "hdpi": 162, "xhdpi": 216, "xxhdpi": 324, "xxxhdpi": 432}.items():
+                  d = os.path.join(res_dir, f"mipmap-{dpi}")
+                  os.makedirs(d, exist_ok=True)
+                  fit_canvas(img, sz, 0.22, None).save(os.path.join(d, "ic_launcher_foreground.png"))
 
-          res_dir = "android/app/src/main/res"
+              for dpi, sz in {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}.items():
+                  d = os.path.join(res_dir, f"mipmap-{dpi}")
+                  os.makedirs(d, exist_ok=True)
+                  ic = fit_canvas(img, sz, 0.14, (255, 255, 255, 255))
+                  ic.save(os.path.join(d, "ic_launcher.png"))
+                  ic.save(os.path.join(d, "ic_launcher_round.png"))
 
-          def fit_canvas(src, size, pad, bg=None):
-              canvas = Image.new("RGBA", (size, size), bg if bg else (0, 0, 0, 0))
-              inner = int(size * (1 - 2 * pad))
-              c = src.copy()
-              c.thumbnail((inner, inner), Image.Resampling.LANCZOS)
-              canvas.paste(c, ((size - c.width) // 2, (size - c.height) // 2), c)
-              return canvas
+              os.makedirs(os.path.join(res_dir, "values"), exist_ok=True)
+              with open(os.path.join(res_dir, "values", "ic_launcher_background.xml"), "w") as f:
+                  f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#FFFFFF</color>\n</resources>\n')
 
-          for dpi, sz in {"mdpi": 108, "hdpi": 162, "xhdpi": 216, "xxhdpi": 324, "xxxhdpi": 432}.items():
-              d = os.path.join(res_dir, f"mipmap-{dpi}")
-              os.makedirs(d, exist_ok=True)
-              fit_canvas(img, sz, 0.22, None).save(os.path.join(d, "ic_launcher_foreground.png"))
-
-          for dpi, sz in {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}.items():
-              d = os.path.join(res_dir, f"mipmap-{dpi}")
-              os.makedirs(d, exist_ok=True)
-              ic = fit_canvas(img, sz, 0.14, (255, 255, 255, 255))
-              ic.save(os.path.join(d, "ic_launcher.png"))
-              ic.save(os.path.join(d, "ic_launcher_round.png"))
-
-          os.makedirs(os.path.join(res_dir, "values"), exist_ok=True)
-          with open(os.path.join(res_dir, "values", "ic_launcher_background.xml"), "w") as f:
-              f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#FFFFFF</color>\n</resources>\n')
-
-          anydpi = os.path.join(res_dir, "mipmap-anydpi-v26")
-          os.makedirs(anydpi, exist_ok=True)
-          adaptive = '<?xml version="1.0" encoding="utf-8"?>\n<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n    <background android:drawable="@color/ic_launcher_background"/>\n    <foreground android:drawable="@mipmap/ic_launcher_foreground"/>\n</adaptive-icon>\n'
-          for name in ("ic_launcher.xml", "ic_launcher_round.xml"):
-              with open(os.path.join(anydpi, name), "w") as f:
-                  f.write(adaptive)
+              anydpi = os.path.join(res_dir, "mipmap-anydpi-v26")
+              os.makedirs(anydpi, exist_ok=True)
+              adaptive = '<?xml version="1.0" encoding="utf-8"?>\n<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n    <background android:drawable="@color/ic_launcher_background"/>\n    <foreground android:drawable="@mipmap/ic_launcher_foreground"/>\n</adaptive-icon>\n'
+              for name in ("ic_launcher.xml", "ic_launcher_round.xml"):
+                  with open(os.path.join(anydpi, name), "w") as f:
+                      f.write(adaptive)
           EOF
 
       - name: Build Debug APK
