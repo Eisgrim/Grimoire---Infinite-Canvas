@@ -1,0 +1,54 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Ensure logo in www
+        run: |
+          mkdir -p www
+          if [ ! -f www/logo.png ]; then
+            if [ -f logo.png ]; then
+              cp logo.png www/logo.png
+            else
+              FIRST_IMG=$(ls *.png *.jpg *.jpeg 2>/dev/null | head -n 1 || true)
+              if [ -n "$FIRST_IMG" ]; then cp "$FIRST_IMG" www/logo.png; fi
+            fi
+          fi
+
+      - name: Install dependencies & add Android platform
+        run: |
+          npm install
+          npx cap add android
+          npx cap sync android
+
+      - name: Build Debug APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Grimoire-Infinite-Canvas-v1.0-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
