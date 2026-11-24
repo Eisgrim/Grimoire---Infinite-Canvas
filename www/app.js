@@ -1,12 +1,11 @@
 (() => {
   'use strict';
 
-  // === ЗАПАСНИЙ SVG-СИЛУЕТ КОЗЛА/ДЕМОНА (якщо немає logo.png) ===
   const FALLBACK_SVG = `<svg viewBox="0 0 120 120" fill="currentColor" xmlns="http://www.w3.org/2000/svg">
     <path d="M44 10c4 10 2 22-4 30 6-4 13-6 20-6s14 2 20 6c-6-8-8-20-4-30 12 12 16 28 8 42 12 0 24 6 32 14-12 6-24 8-34 5-4 8-10 14-12 20 3 6 8 10 14 13l-14 4-10 10-10-10-14-4c6-3 11-7 14-13-2-6-8-12-12-20-10 3-22 1-34-5 8-8 20-14 32-14-8-14-4-30 8-42zm-3 44l-5 9 5 9 5-9-5-9zm38 0l-5 9 5 9 5-9-5-9z" fill-rule="evenodd"/>
   </svg>`;
 
-  // Палітра: 7 кольорів веселки (звичайний, пастельний, освітлений, затемнений) + білий і чорний
+  // 7 кольорів веселки (звичайний, пастельний, освітлений, затемнений) + білий і чорний
   const RAINBOW_PALETTE = [
     '#ef4444', '#f97316', '#eab308', '#22c55e', '#06b6d4', '#3b82f6', '#8b5cf6',
     '#fda4af', '#fdba74', '#fde047', '#86efac', '#67e8f9', '#93c5fd', '#c4b5fd',
@@ -15,7 +14,6 @@
     '#ffffff', '#111827'
   ];
 
-  // Іконки панелі для стартової таблиці (колір currentColor)
   const TOOL_ICONS_SVG = {
     home: '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M12 2L9 7l-6-2 3 6-4 4 6 1 4 6 4-6 6-1-4-4 3-6-6 2z"/></svg>',
     newBlock: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M12 8v8M8 12h8"/></svg>',
@@ -31,7 +29,7 @@
     export: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>'
   };
 
-  // === СХОВИЩЕ IndexedDB + localStorage ===
+  // === IndexedDB + localStorage ===
   const DB_NAME = 'grimoire_db';
   const STORE_NAME = 'state';
 
@@ -74,43 +72,35 @@
   };
 
   // === СТАН ДОДАТКА ===
-  let state = {
-    lang: 'en',
-    theme: 'light',
-    canvases: [],
-    driveClientId: ''
-  };
-
+  let state = { lang: 'en', theme: 'light', canvases: [], driveClientId: '' };
   let activeCanvasId = null;
   let selectedBlockId = null;
   let connectMode = false;
-  let connectSource = null; // { blockId, side }
-  let activeShapeDrawTool = null; // 'rect'|'ellipse'|'line'|'arrow'|null
-  let selectedShapeCtx = null; // { blockId, shapeId }
+  let connectSource = null;
+  let activeShapeDrawTool = null;
+  let selectedShapeCtx = null;
   let savedSelectionRange = null;
   let logoTransparentDataUrl = null;
-
-  // Undo / Redo стек активного полотна
   let undoStack = [];
   let redoStack = [];
   let saveTimer = null;
-
-  // Google Drive runtime token
   let driveToken = null;
 
   const $ = (s, p = document) => p.querySelector(s);
   const $$ = (s, p = document) => Array.from(p.querySelectorAll(s));
   const uid = () => 'id_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
   const t = (k) => (window.GRIMOIRE_I18N[state.lang] || window.GRIMOIRE_I18N.en)[k] || k;
-  const nowStr = () => new Date().toLocaleString(state.lang === 'uk' ? 'uk-UA' : state.lang === 'ja' ? 'ja-JP' : state.lang === 'es' ? 'es-ES' : 'en-US', {
-    year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'
-  });
+  const escHtml = (str) => String(str ?? '').replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+  const nowStr = () => new Date().toLocaleString(
+    state.lang === 'uk' ? 'uk-UA' : state.lang === 'ja' ? 'ja-JP' : state.lang === 'es' ? 'es-ES' : 'en-US',
+    { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }
+  );
 
   function getActiveCanvas() {
     return state.canvases.find((c) => c.id === activeCanvasId) || null;
   }
 
-  // === ОЧИЩЕННЯ БІЛОГО ФОНУ З logo.png ===
+  // === ЛОГОТИП І ПРОЗОРИЙ ФОН ===
   function loadLogoAsset() {
     return new Promise((resolve) => {
       const img = new Image();
@@ -151,36 +141,26 @@
     $('#tb-home').innerHTML = html;
   }
 
-  // === СТАРТОВІ БЛОКИ НОВОГО ПОЛОТНА ===
+  // === СТАРТОВІ БЛОКИ ===
   function buildStarterContent(key) {
     const dict = window.GRIMOIRE_I18N[state.lang] || window.GRIMOIRE_I18N.en;
-    if (key === 'welcome') {
-      return { title: dict.starterWelcomeTitle, html: `<p>${dict.starterWelcomeBody}</p>` };
-    }
-    if (key === 'desc') {
-      return { title: dict.starterDescTitle, html: `<p>${dict.starterDescBody}</p>` };
-    }
+    if (key === 'welcome') return { title: dict.starterWelcomeTitle, html: `<p>${escHtml(dict.starterWelcomeBody)}</p>` };
+    if (key === 'desc') return { title: dict.starterDescTitle, html: `<p>${escHtml(dict.starterDescBody)}</p>` };
     if (key === 'hotkeys') {
-      const rows = dict.hotkeysRows.map(([a, k]) => `<tr><td>${a}</td><td><b>${k}</b></td></tr>`).join('');
       return {
         title: dict.starterHotkeysTitle,
         html: '',
-        table: {
-          gridColor: '#9ca3af',
-          rows: [[dict.hkAction, dict.hkKey], ...dict.hotkeysRows],
-          readOnlyHeader: true
-        }
+        table: { gridColor: '#9ca3af', rows: [[dict.hkAction, dict.hkKey], ...dict.hotkeysRows], readOnlyHeader: true }
       };
     }
     if (key === 'tools') {
       const keys = ['home', 'newBlock', 'shapes', 'table', 'connect', 'image', 'templates', 'paperclip', 'theme', 'locate', 'zoom', 'export'];
-      const rows = keys.map((k) => [TOOL_ICONS_SVG[k], dict.toolsDesc[k]]);
       return {
         title: dict.starterToolsTitle,
         html: '',
         table: {
           gridColor: '#9ca3af',
-          rows: [[dict.toolColIcon, dict.toolColDesc], ...rows],
+          rows: [[dict.toolColIcon, dict.toolColDesc], ...keys.map((k) => [TOOL_ICONS_SVG[k], dict.toolsDesc[k]])],
           hasHtmlCells: true
         }
       };
@@ -191,35 +171,24 @@
   function createStarterBlocks() {
     const specs = [
       { key: 'welcome', x: 60, y: 90, w: 320 },
-      { key: 'desc', x: 420, y: 90, w: 360 },
+      { key: 'desc', x: 410, y: 90, w: 360 },
       { key: 'hotkeys', x: 60, y: 290, w: 350 },
-      { key: 'tools', x: 440, y: 290, w: 420 }
+      { key: 'tools', x: 440, y: 290, w: 430 }
     ];
     return specs.map((s) => {
       const c = buildStarterContent(s.key);
       return {
-        id: uid(),
-        starterKey: s.key,
-        edited: false,
-        x: s.x,
-        y: s.y,
-        width: s.w,
-        height: 'auto',
-        title: c.title,
-        html: c.html,
+        id: uid(), starterKey: s.key, edited: false,
+        x: s.x, y: s.y, width: s.w, height: 'auto',
+        title: c.title, html: c.html,
         tables: c.table ? [{ id: uid(), ...c.table }] : [],
-        images: [],
-        shapes: [],
-        bgColor: '',
-        textColor: '',
-        borderColor: '',
-        borderWidth: 2,
+        images: [], shapes: [],
+        bgColor: '', textColor: '', borderColor: '', borderWidth: 2,
         updatedAt: nowStr()
       };
     });
   }
 
-  // Оновлення всіх неторканих стартових блоків при зміні мови
   function refreshUntouchedStarterBlocks() {
     state.canvases.forEach((canvas) => {
       canvas.blocks.forEach((b) => {
@@ -227,9 +196,7 @@
           const c = buildStarterContent(b.starterKey);
           b.title = c.title;
           b.html = c.html;
-          if (c.table) {
-            b.tables = [{ id: b.tables?.[0]?.id || uid(), ...c.table }];
-          }
+          if (c.table) b.tables = [{ id: b.tables?.[0]?.id || uid(), ...c.table }];
         }
       });
     });
@@ -252,16 +219,15 @@
   function applyTheme() {
     document.documentElement.setAttribute('data-theme', state.theme);
     const meta = $('meta[name="theme-color"]');
-    if (meta) meta.content = state.theme === 'dark' ? '#15171b' : '#f3f4f6';
+    if (meta) meta.content = state.theme === 'dark' ? '#121418' : '#f4f5f7';
   }
 
-  // === АВТОЗБЕРЕЖЕННЯ ТА UNDO/REDO ===
+  // === ЗБЕРЕЖЕННЯ ТА UNDO/REDO ===
   function persistState(immediate = false) {
+    const c = getActiveCanvas();
+    if (c) c.updatedAt = Date.now();
     clearTimeout(saveTimer);
-    if (immediate) {
-      idb.set('app_state', state);
-      return;
-    }
+    if (immediate) { idb.set('app_state', state); return; }
     saveTimer = setTimeout(() => idb.set('app_state', state), 250);
   }
 
@@ -297,27 +263,22 @@
 
   // === МЕНЮ ПОЛОТЕН ===
   function createCanvasObject(name) {
-    const c = {
+    return {
       id: uid(),
       name: name || t('untitledCanvas'),
-      icon: { type: 'char', value: 'G', bg: '#3b82f6' },
+      icon: { type: 'char', value: 'G', bg: '#4f46e5' },
       viewport: { x: 0, y: 0, zoom: 1 },
       blocks: createStarterBlocks(),
       connections: [],
       updatedAt: Date.now()
     };
-    return c;
   }
 
   function renderCanvasIconHTML(icon) {
-    if (!icon) return `<div class="canvas-icon-circle" style="background:#3b82f6;color:#fff">G</div>`;
-    if (icon.type === 'image' && icon.value) {
-      return `<div class="canvas-icon-circle"><img src="${icon.value}" alt=""></div>`;
-    }
-    if (icon.type === 'color') {
-      return `<div class="canvas-icon-circle" style="background:${icon.bg || '#3b82f6'}"></div>`;
-    }
-    return `<div class="canvas-icon-circle" style="background:${icon.bg || '#3b82f6'};color:#fff">${(icon.value || 'G').slice(0, 2)}</div>`;
+    if (!icon) return `<div class="canvas-icon-circle" style="background:#4f46e5;color:#fff">G</div>`;
+    if (icon.type === 'image' && icon.value) return `<div class="canvas-icon-circle"><img src="${icon.value}" alt=""></div>`;
+    if (icon.type === 'color') return `<div class="canvas-icon-circle" style="background:${icon.bg || '#4f46e5'}"></div>`;
+    return `<div class="canvas-icon-circle" style="background:${icon.bg || '#4f46e5'};color:#fff">${escHtml((icon.value || 'G').slice(0, 2))}</div>`;
   }
 
   function renderCanvasList() {
@@ -351,6 +312,7 @@
           const copy = JSON.parse(JSON.stringify(c));
           copy.id = uid();
           copy.name = c.name + ' (Copy)';
+          copy.updatedAt = Date.now();
           state.canvases.unshift(copy);
           persistState();
           renderCanvasList();
@@ -378,8 +340,8 @@
       <h3 style="margin:0">${t('rename')}</h3>
       <input id="dlg-name" class="dialog-input" value="">
       <div style="display:flex;justify-content:flex-end;gap:8px">
-        <button id="dlg-cancel" class="ui-btn">${t('delete') === 'Видалити' ? 'Скасувати' : 'Cancel'}</button>
-        <button id="dlg-ok" class="ui-btn primary">OK</button>
+        <button id="dlg-cancel" class="ui-btn">${t('cancel')}</button>
+        <button id="dlg-ok" class="ui-btn primary">${t('save')}</button>
       </div>
     `, (card, close) => {
       const inp = $('#dlg-name', card);
@@ -388,6 +350,7 @@
       $('#dlg-cancel', card).onclick = close;
       $('#dlg-ok', card).onclick = () => {
         canvas.name = inp.value.trim() || canvas.name;
+        canvas.updatedAt = Date.now();
         persistState();
         renderCanvasList();
         close();
@@ -398,13 +361,13 @@
   function openIconDialog(canvas) {
     showDialog(`
       <h3 style="margin:0">${t('icon')}</h3>
-      <label>${t('icon')} (symbol/letter):</label>
-      <input id="dlg-char" class="dialog-input" maxlength="2" value="${canvas.icon?.type === 'char' ? canvas.icon.value : ''}">
-      <label>Background color:</label>
+      <label>${t('iconSymbolLabel')}</label>
+      <input id="dlg-char" class="dialog-input" maxlength="2" value="${canvas.icon?.type === 'char' ? escHtml(canvas.icon.value) : ''}">
+      <label>${t('iconBgLabel')}</label>
       <div class="palette-grid" id="dlg-pal"></div>
-      <button id="dlg-img" class="ui-btn">Upload Image (JPEG/PNG)</button>
+      <button id="dlg-img" class="ui-btn">${t('uploadImgBtn')}</button>
       <div style="display:flex;justify-content:flex-end;gap:8px">
-        <button id="dlg-close" class="ui-btn primary">OK</button>
+        <button id="dlg-close" class="ui-btn primary">${t('save')}</button>
       </div>
     `, (card, close) => {
       const pal = $('#dlg-pal', card);
@@ -439,7 +402,7 @@
       $('#dlg-close', card).onclick = () => {
         const ch = $('#dlg-char', card).value.trim();
         if (ch) {
-          canvas.icon = { type: 'char', value: ch, bg: canvas.icon?.bg || '#3b82f6' };
+          canvas.icon = { type: 'char', value: ch, bg: canvas.icon?.bg || '#4f46e5' };
           persistState();
           renderCanvasList();
         }
@@ -448,7 +411,7 @@
     });
   }
 
-  // === ВІДКРИТТЯ ТА НАВІГАЦІЯ ПОЛОТНА ===
+  // === ВІДКРИТТЯ / ЗАКРИТТЯ ПОЛОТНА ===
   function openCanvas(id) {
     activeCanvasId = id;
     selectedBlockId = null;
@@ -456,7 +419,9 @@
     redoStack = [];
     connectMode = false;
     connectSource = null;
+    activeShapeDrawTool = null;
     $('#tb-connect').classList.remove('active');
+    $('#tb-shapes').classList.remove('active');
     $('#workspace-view').classList.remove('connect-mode');
     $('#menu-view').classList.add('hidden');
     $('#workspace-view').classList.remove('hidden');
@@ -466,6 +431,7 @@
   function closeCanvasToMenu() {
     persistState(true);
     closeAllPopovers();
+    $('#richtext-bar').classList.add('hidden');
     activeCanvasId = null;
     $('#workspace-view').classList.add('hidden');
     $('#menu-view').classList.remove('hidden');
@@ -504,7 +470,7 @@
     };
   }
 
-  // === ПАНІНГ І PINCH-ZOOM ПОЛОТНА ===
+  // === ПАНІНГ І PINCH-ZOOM ===
   function setupViewportInteractions() {
     const vp = $('#canvas-viewport');
     const pointers = new Map();
@@ -515,9 +481,11 @@
       if (e.target !== vp && e.target !== $('#canvas-world') && e.target !== $('#connections-layer')) return;
       closeAllPopovers();
       $('#richtext-bar').classList.add('hidden');
-      if (selectedBlockId) {
+      if (selectedBlockId || selectedShapeCtx) {
         selectedBlockId = null;
+        selectedShapeCtx = null;
         $$('.g-block.selected').forEach((b) => b.classList.remove('selected'));
+        $$('.g-inner-shape.selected').forEach((s) => s.classList.remove('selected'));
       }
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       vp.setPointerCapture(e.pointerId);
@@ -562,21 +530,17 @@
     const endPtr = (e) => {
       pointers.delete(e.pointerId);
       if (pointers.size < 2) pinchStart = null;
-      if (pointers.size === 0) {
-        panStart = null;
-        persistState();
-      }
+      if (pointers.size === 0) { panStart = null; persistState(); }
     };
     vp.addEventListener('pointerup', endPtr);
     vp.addEventListener('pointercancel', endPtr);
-
     vp.addEventListener('wheel', (e) => {
       e.preventDefault();
       zoomAt(e.deltaY < 0 ? 1.1 : 0.9, e.clientX, e.clientY);
     }, { passive: false });
   }
 
-  // === РЕНДЕР ПОЛОТНА, БЛОКІВ, ВМІСТУ ТА ЗВ'ЯЗКІВ ===
+  // === РЕНДЕР ПОЛОТНА Й БЛОКІВ ===
   function renderWorkspace() {
     const c = getActiveCanvas();
     if (!c) return;
@@ -604,7 +568,7 @@
     el.style.top = b.y + 'px';
     el.style.width = b.width === 'auto' ? 'auto' : b.width + 'px';
     el.style.height = b.height === 'auto' ? 'auto' : b.height + 'px';
-    if (b.width === 'auto') el.style.maxWidth = '560px';
+    el.style.maxWidth = b.width === 'auto' ? '560px' : 'none';
     if (b.bgColor) el.style.background = b.bgColor;
     if (b.textColor) el.style.color = b.textColor;
     el.style.setProperty('--b-width', (b.borderWidth ?? 2) + 'px');
@@ -622,8 +586,8 @@
       <div class="g-block-body">
         <div class="g-rich-content" contenteditable="true"></div>
       </div>
-      <div class="g-block-timestamp" style="${headerColor ? 'color:' + headerColor : ''}">${b.updatedAt || ''}</div>
-      ${['n','s','w','e','nw','ne','sw','se'].map((d) => `<div class="resize-handle rh-${d}" data-dir="${d}"></div>`).join('')}
+      <div class="g-block-timestamp" style="${headerColor ? 'color:' + headerColor : ''}">${escHtml(b.updatedAt || '')}</div>
+      ${['n','s','w','e','nw','ne','sw','se'].map((d) => `<div class="resize-handle rh-${d}" data-dir="${d}"><span class="rh-dot"></span></div>`).join('')}
       ${['top','right','bottom','left'].map((s) => `<div class="conn-anchor ${s}" data-side="${s}">+</div>`).join('')}
     `;
 
@@ -633,19 +597,12 @@
     richEl.innerHTML = b.html || '';
 
     const bodyEl = $('.g-block-body', el);
-
-    // Зображення в блоці
     (b.images || []).forEach((imgObj) => bodyEl.appendChild(createImageElement(b, imgObj, el)));
-
-    // Таблиці в блоці
     (b.tables || []).forEach((tbl) => bodyEl.appendChild(createTableElement(b, tbl, el)));
-
-    // Фігури всередині блока
     if ((b.shapes && b.shapes.length) || activeShapeDrawTool) {
       bodyEl.appendChild(createShapesCanvasElement(b, el));
     }
 
-    // Вибір блока
     el.addEventListener('pointerdown', () => {
       if (selectedBlockId !== b.id) {
         selectedBlockId = b.id;
@@ -654,14 +611,15 @@
       }
     });
 
-    // Редагування заголовка
+    titleEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); richEl.focus(); }
+    });
     titleEl.addEventListener('input', () => {
       b.title = titleEl.textContent;
       markBlockEdited(b, el);
       persistState();
     });
 
-    // Редагування тексту + збереження виділення + клік по скріпках
     richEl.addEventListener('focus', () => $('#richtext-bar').classList.remove('hidden'));
     richEl.addEventListener('input', () => {
       b.html = richEl.innerHTML;
@@ -673,22 +631,30 @@
       if (link && link.dataset.targetBlock) {
         e.preventDefault();
         focusCameraOnBlock(link.dataset.targetBlock);
+        return;
+      }
+      const li = e.target.closest('li');
+      if (li && (li.textContent.startsWith('☐ ') || li.textContent.startsWith('☑ '))) {
+        const rect = li.getBoundingClientRect();
+        if (e.clientX - rect.left < 24) {
+          li.textContent = li.textContent.startsWith('☐ ')
+            ? li.textContent.replace('☐ ', '☑ ')
+            : li.textContent.replace('☑ ', '☐ ');
+          b.html = richEl.innerHTML;
+          markBlockEdited(b, el);
+          persistState();
+        }
       }
     });
 
-    // Кнопка ⋮ налаштувань
     $('[data-act="settings"]', el).addEventListener('click', (e) => {
       e.stopPropagation();
       openBlockSettingsPopover(b, e.currentTarget);
     });
 
-    // Перетягування за ручку з двох ліній
     setupBlockDrag(b, el);
-
-    // Розтягування з 8 сторін/кутів
     setupBlockResize(b, el);
 
-    // Точки '+' для зв'язків
     $$('.conn-anchor', el).forEach((anc) => {
       anc.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -725,6 +691,7 @@
     });
   }
 
+  // === РОЗТЯГУВАННЯ З ВІЗУАЛЬНИМИ ГРАНИЦЯМИ ТА ІНДИКАТОРОМ РОЗМІРУ ===
   function setupBlockResize(b, el) {
     $$('.resize-handle', el).forEach((rh) => {
       rh.addEventListener('pointerdown', (e) => {
@@ -737,6 +704,28 @@
         const startW = rect.width / c.viewport.zoom;
         const startH = rect.height / c.viewport.zoom;
         const start = { px: e.clientX, py: e.clientY, x: b.x, y: b.y, w: startW, h: startH };
+
+        el.classList.add('resizing');
+        el.style.maxWidth = 'none';
+
+        const guide = document.createElement('div');
+        guide.className = 'resize-guide-box';
+        $('#blocks-layer').appendChild(guide);
+
+        const badge = document.createElement('div');
+        badge.className = 'resize-dim-badge';
+        document.body.appendChild(badge);
+
+        const syncGuide = (curX, curY, curW, curH, clientX, clientY) => {
+          guide.style.left = (curX - 4) + 'px';
+          guide.style.top = (curY - 4) + 'px';
+          guide.style.width = (curW + 8) + 'px';
+          guide.style.height = (curH + 8) + 'px';
+          badge.textContent = `${Math.round(curW)} × ${Math.round(curH)} px`;
+          badge.style.left = Math.min(window.innerWidth - 120, clientX + 14) + 'px';
+          badge.style.top = Math.max(58, clientY - 34) + 'px';
+        };
+        syncGuide(b.x, b.y, startW, startH, e.clientX, e.clientY);
 
         const onMove = (ev) => {
           const dx = (ev.clientX - start.px) / c.viewport.zoom;
@@ -763,15 +752,24 @@
             el.style.top = b.y + 'px';
             el.style.height = b.height + 'px';
           }
+          const curW = el.offsetWidth;
+          const curH = el.offsetHeight;
+          syncGuide(b.x, b.y, curW, curH, ev.clientX, ev.clientY);
           renderConnections();
         };
-        const onUp = () => {
+
+        const cleanup = () => {
+          el.classList.remove('resizing');
+          guide.remove();
+          badge.remove();
           rh.removeEventListener('pointermove', onMove);
-          rh.removeEventListener('pointerup', onUp);
+          rh.removeEventListener('pointerup', cleanup);
+          rh.removeEventListener('pointercancel', cleanup);
           persistState();
         };
         rh.addEventListener('pointermove', onMove);
-        rh.addEventListener('pointerup', onUp);
+        rh.addEventListener('pointerup', cleanup);
+        rh.addEventListener('pointercancel', cleanup);
       });
     });
   }
@@ -784,9 +782,8 @@
     wrap.style.height = imgObj.height ? imgObj.height + 'px' : 'auto';
     wrap.style.borderRadius = (imgObj.radius || 0) + 'px';
     wrap.style.overflow = 'hidden';
-    wrap.style.border = `${imgObj.borderWidth || 0}px solid ${imgObj.borderColor || '#3b82f6'}`;
+    wrap.style.border = `${imgObj.borderWidth || 0}px solid ${imgObj.borderColor || '#4f46e5'}`;
     wrap.innerHTML = `<img src="${imgObj.src}" style="object-fit:${imgObj.fit || 'contain'}" alt="">`;
-
     wrap.addEventListener('click', (e) => {
       e.stopPropagation();
       openImageSettingsPopover(b, imgObj, wrap, blockEl);
@@ -799,20 +796,20 @@
     const pop = $('#image-settings-popover');
     const r = wrap.getBoundingClientRect();
     pop.innerHTML = `
-      <b>Image Settings</b>
-      <div class="pop-row"><span>Width</span><input type="range" id="im-w" min="60" max="600" value="${imgObj.width || 240}"></div>
-      <div class="pop-row"><span>Height (0=auto)</span><input type="range" id="im-h" min="0" max="500" value="${imgObj.height || 0}"></div>
-      <div class="pop-row"><span>Radius</span><input type="range" id="im-r" min="0" max="60" value="${imgObj.radius || 0}"></div>
-      <div class="pop-row"><span>Border</span><input type="range" id="im-b" min="0" max="14" value="${imgObj.borderWidth || 0}"></div>
-      <div class="pop-row"><span>Border color</span><input type="color" id="im-bc" value="${imgObj.borderColor || '#3b82f6'}"></div>
-      <div class="pop-row"><span>Fit</span>
+      <b>${t('imageSettings')}</b>
+      <div class="pop-row"><span>${t('widthLabel')}</span><input type="range" id="im-w" min="60" max="600" value="${imgObj.width || 240}"></div>
+      <div class="pop-row"><span>${t('heightLabel')} (0=${t('free')})</span><input type="range" id="im-h" min="0" max="500" value="${imgObj.height || 0}"></div>
+      <div class="pop-row"><span>${t('radius')}</span><input type="range" id="im-r" min="0" max="60" value="${imgObj.radius || 0}"></div>
+      <div class="pop-row"><span>${t('border')}</span><input type="range" id="im-b" min="0" max="14" value="${imgObj.borderWidth || 0}"></div>
+      <div class="pop-row"><span>${t('borderColor')}</span><input type="color" id="im-bc" value="${imgObj.borderColor || '#4f46e5'}"></div>
+      <div class="pop-row"><span>${t('fit')}</span>
         <select id="im-fit" class="rt-select">
-          <option value="contain" ${imgObj.fit === 'contain' ? 'selected' : ''}>Contain</option>
-          <option value="cover" ${imgObj.fit === 'cover' ? 'selected' : ''}>Cover</option>
-          <option value="fill" ${imgObj.fit === 'fill' ? 'selected' : ''}>Stretch (Fill)</option>
+          <option value="contain" ${imgObj.fit === 'contain' ? 'selected' : ''}>${t('fitContain')}</option>
+          <option value="cover" ${imgObj.fit === 'cover' ? 'selected' : ''}>${t('fitCover')}</option>
+          <option value="fill" ${imgObj.fit === 'fill' ? 'selected' : ''}>${t('fitFill')}</option>
         </select>
       </div>
-      <button id="im-del" class="ui-btn small">Delete Image</button>
+      <button id="im-del" class="ui-btn small danger">${t('deleteImage')}</button>
     `;
     positionPopover(pop, r.right + 8, r.top);
     const sync = () => {
@@ -871,8 +868,8 @@
 
     if (!tbl.readOnlyHeader && !tbl.hasHtmlCells) {
       const miniBar = document.createElement('div');
-      miniBar.style.cssText = 'display:flex;gap:4px;margin-top:4px;';
-      miniBar.innerHTML = `<button class="ui-btn small" style="height:24px;font-size:11px">⚙ Table</button>`;
+      miniBar.style.cssText = 'display:flex;gap:4px;margin-top:6px;';
+      miniBar.innerHTML = `<button class="ui-btn small" style="height:24px;font-size:11px">⚙ ${t('tableSettings')}</button>`;
       miniBar.firstChild.onclick = (e) => openTableSettingsPopover(b, tbl, table, e.currentTarget);
       wrap.appendChild(table);
       wrap.appendChild(miniBar);
@@ -887,13 +884,17 @@
     const pop = $('#table-settings-popover');
     const r = anchorEl.getBoundingClientRect();
     pop.innerHTML = `
-      <b>Table Settings</b>
-      <div class="pop-row"><span>Grid color</span><input type="color" id="tbl-col" value="${tbl.gridColor || '#9ca3af'}"></div>
+      <b>${t('tableSettings')}</b>
+      <div class="pop-row"><span>${t('gridColor')}</span><input type="color" id="tbl-col" value="${tbl.gridColor || '#9ca3af'}"></div>
       <div class="pop-row">
-        <button id="tbl-add-r" class="ui-btn small">+ Row</button>
-        <button id="tbl-add-c" class="ui-btn small">+ Col</button>
+        <button id="tbl-add-r" class="ui-btn small">${t('addRow')}</button>
+        <button id="tbl-del-r" class="ui-btn small">${t('delRow')}</button>
       </div>
-      <button id="tbl-del" class="ui-btn small">Delete Table</button>
+      <div class="pop-row">
+        <button id="tbl-add-c" class="ui-btn small">${t('addCol')}</button>
+        <button id="tbl-del-c" class="ui-btn small">${t('delCol')}</button>
+      </div>
+      <button id="tbl-del" class="ui-btn small danger">${t('deleteTable')}</button>
     `;
     positionPopover(pop, r.left, r.bottom + 6);
     $('#tbl-col', pop).oninput = (e) => {
@@ -903,59 +904,68 @@
     };
     $('#tbl-add-r', pop).onclick = () => {
       tbl.rows.push(new Array(tbl.rows[0].length).fill(''));
-      renderWorkspace();
-      persistState();
+      renderWorkspace(); persistState();
+    };
+    $('#tbl-del-r', pop).onclick = () => {
+      if (tbl.rows.length > 1) { tbl.rows.pop(); renderWorkspace(); persistState(); }
     };
     $('#tbl-add-c', pop).onclick = () => {
       tbl.rows.forEach((row) => row.push(''));
-      renderWorkspace();
-      persistState();
+      renderWorkspace(); persistState();
+    };
+    $('#tbl-del-c', pop).onclick = () => {
+      if (tbl.rows[0].length > 1) { tbl.rows.forEach((row) => row.pop()); renderWorkspace(); persistState(); }
     };
     $('#tbl-del', pop).onclick = () => {
       pushUndo();
       b.tables = b.tables.filter((x) => x.id !== tbl.id);
-      closeAllPopovers();
-      renderWorkspace();
-      persistState();
+      closeAllPopovers(); renderWorkspace(); persistState();
     };
   }
 
-  // === ФІГУРИ ТА ЛІНІЇ ВСЕРЕДИНІ БЛОКА ===
+  // === ФІГУРИ Й ЛІНІЇ ВСЕРЕДИНІ БЛОКА (З ЖИВИМ ПЕРЕГЛЯДОМ І ⚙) ===
+  function renderShapeInnerSVG(sh) {
+    const stroke = sh.borderColor || '#4f46e5';
+    const fillHex = sh.fillHex || '#4f46e5';
+    const fill = fillHex + '33';
+    const sw = sh.borderWidth ?? 2;
+    if (sh.type === 'rect') {
+      return `<svg width="100%" height="100%"><rect x="${sw/2}" y="${sw/2}" width="${Math.max(1, sh.w - sw)}" height="${Math.max(1, sh.h - sw)}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}" rx="6"/></svg>`;
+    }
+    if (sh.type === 'ellipse') {
+      return `<svg width="100%" height="100%"><ellipse cx="${sh.w/2}" cy="${sh.h/2}" rx="${Math.max(1, sh.w/2 - sw)}" ry="${Math.max(1, sh.h/2 - sw)}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/></svg>`;
+    }
+    const marker = sh.type === 'arrow' ? `marker-end="url(#sh-arr-${sh.id})"` : '';
+    return `<svg width="100%" height="100%" overflow="visible">
+      <defs><marker id="sh-arr-${sh.id}" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6 Z" fill="${stroke}"/></marker></defs>
+      <line x1="2" y1="${sh.h/2}" x2="${Math.max(4, sh.w - 4)}" y2="${sh.h/2}" stroke="${stroke}" stroke-width="${sw}" ${marker}/>
+    </svg>`;
+  }
+
   function createShapesCanvasElement(b, blockEl) {
     const area = document.createElement('div');
     area.className = 'g-shapes-canvas' + (activeShapeDrawTool ? ' drawing-active' : '');
-    const maxBottom = Math.max(120, ...(b.shapes || []).map((s) => s.y + s.h + 16));
+    const maxBottom = Math.max(130, ...(b.shapes || []).map((s) => s.y + s.h + 18));
     area.style.minHeight = maxBottom + 'px';
 
-    (b.shapes || []).forEach((sh) => {
+    const makeShapeDOM = (sh) => {
       const node = document.createElement('div');
       node.className = 'g-inner-shape' + (selectedShapeCtx?.shapeId === sh.id ? ' selected' : '');
       node.style.left = sh.x + 'px';
       node.style.top = sh.y + 'px';
       node.style.width = sh.w + 'px';
       node.style.height = sh.h + 'px';
+      node.innerHTML = renderShapeInnerSVG(sh) + `<button class="shape-gear-btn" title="${t('shapeSettings')}">⚙</button>`;
 
-      const stroke = sh.borderColor || '#3b82f6';
-      const fill = sh.fillColor || 'rgba(59,130,246,0.15)';
-      const sw = sh.borderWidth ?? 2;
+      $('.shape-gear-btn', node).addEventListener('click', (e) => {
+        e.stopPropagation();
+        openShapeSettingsPopover(b, sh, node);
+      });
 
-      if (sh.type === 'rect') {
-        node.innerHTML = `<svg width="100%" height="100%"><rect x="${sw/2}" y="${sw/2}" width="${Math.max(1, sh.w-sw)}" height="${Math.max(1, sh.h-sw)}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}" rx="4"/></svg>`;
-      } else if (sh.type === 'ellipse') {
-        node.innerHTML = `<svg width="100%" height="100%"><ellipse cx="${sh.w/2}" cy="${sh.h/2}" rx="${Math.max(1, sh.w/2-sw)}" ry="${Math.max(1, sh.h/2-sw)}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/></svg>`;
-      } else {
-        const marker = sh.type === 'arrow' ? `marker-end="url(#sh-arr-${sh.id})"` : '';
-        node.innerHTML = `<svg width="100%" height="100%" overflow="visible">
-          <defs><marker id="sh-arr-${sh.id}" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6 Z" fill="${stroke}"/></marker></defs>
-          <line x1="2" y1="${sh.h/2}" x2="${Math.max(4, sh.w-4)}" y2="${sh.h/2}" stroke="${stroke}" stroke-width="${sw}" ${marker}/>
-        </svg>`;
-      }
-
-      // 8 ручок фігури
       ['nw','n','ne','e','se','s','sw','w'].forEach((dir) => {
         const h = document.createElement('div');
         h.className = 'shape-handle';
-        const pos = { nw:'top:-5px;left:-5px', n:'top:-5px;left:calc(50% - 5px)', ne:'top:-5px;right:-5px', e:'top:calc(50% - 5px);right:-5px', se:'bottom:-5px;right:-5px', s:'bottom:-5px;left:calc(50% - 5px)', sw:'bottom:-5px;left:-5px', w:'top:calc(50% - 5px);left:-5px' };
+        const pos = { nw:'top:-6px;left:-6px', n:'top:-6px;left:calc(50% - 6px)', ne:'top:-6px;right:-6px', e:'top:calc(50% - 6px);right:-6px', se:'bottom:-6px;right:-6px', s:'bottom:-6px;left:calc(50% - 6px)', sw:'bottom:-6px;left:-6px', w:'top:calc(50% - 6px);left:-6px' };
         h.style.cssText = pos[dir];
         h.addEventListener('pointerdown', (e) => {
           e.stopPropagation();
@@ -969,6 +979,7 @@
             if (dir.includes('n')) { sh.h = Math.max(16, st.h - dy); sh.y = st.y + (st.h - sh.h); }
             node.style.left = sh.x + 'px'; node.style.top = sh.y + 'px';
             node.style.width = sh.w + 'px'; node.style.height = sh.h + 'px';
+            node.querySelector('svg').outerHTML = renderShapeInnerSVG(sh);
           };
           const up = () => {
             h.removeEventListener('pointermove', mv);
@@ -984,7 +995,7 @@
       });
 
       node.addEventListener('pointerdown', (e) => {
-        if (e.target.classList.contains('shape-handle')) return;
+        if (e.target.classList.contains('shape-handle') || e.target.classList.contains('shape-gear-btn')) return;
         e.stopPropagation();
         selectedShapeCtx = { blockId: b.id, shapeId: sh.id };
         $$('.g-inner-shape.selected').forEach((x) => x.classList.remove('selected'));
@@ -994,7 +1005,8 @@
         const mv = (ev) => {
           sh.x = Math.max(0, st.x + ev.clientX - st.px);
           sh.y = Math.max(0, st.y + ev.clientY - st.py);
-          node.style.left = sh.x + 'px'; node.style.top = sh.y + 'px';
+          node.style.left = sh.x + 'px';
+          node.style.top = sh.y + 'px';
         };
         const up = () => {
           node.removeEventListener('pointermove', mv);
@@ -1010,10 +1022,12 @@
         openShapeSettingsPopover(b, sh, node);
       });
 
-      area.appendChild(node);
-    });
+      return node;
+    };
 
-    // Малювання нової фігури drag-ом всередині блока
+    (b.shapes || []).forEach((sh) => area.appendChild(makeShapeDOM(sh)));
+
+    // Живе малювання нової фігури drag-ом
     area.addEventListener('pointerdown', (e) => {
       if (!activeShapeDrawTool) return;
       e.stopPropagation();
@@ -1023,22 +1037,31 @@
       const newSh = {
         id: uid(),
         type: activeShapeDrawTool,
-        x: sx, y: sy, w: 60, h: 40,
-        borderColor: '#3b82f6',
-        fillColor: 'rgba(59,130,246,0.18)',
+        x: sx, y: sy, w: 40, h: 30,
+        borderColor: '#4f46e5',
+        fillHex: '#4f46e5',
         borderWidth: 2
       };
       b.shapes = b.shapes || [];
       pushUndo();
       b.shapes.push(newSh);
+      const previewNode = makeShapeDOM(newSh);
+      previewNode.classList.add('selected');
+      area.appendChild(previewNode);
       area.setPointerCapture(e.pointerId);
+
       const mv = (ev) => {
         const cx = ev.clientX - rect.left;
         const cy = ev.clientY - rect.top;
-        newSh.x = Math.min(sx, cx);
-        newSh.y = Math.min(sy, cy);
+        newSh.x = Math.max(0, Math.min(sx, cx));
+        newSh.y = Math.max(0, Math.min(sy, cy));
         newSh.w = Math.max(24, Math.abs(cx - sx));
         newSh.h = Math.max(20, Math.abs(cy - sy));
+        previewNode.style.left = newSh.x + 'px';
+        previewNode.style.top = newSh.y + 'px';
+        previewNode.style.width = newSh.w + 'px';
+        previewNode.style.height = newSh.h + 'px';
+        previewNode.querySelector('svg').outerHTML = renderShapeInnerSVG(newSh);
       };
       const up = () => {
         area.removeEventListener('pointermove', mv);
@@ -1062,22 +1085,20 @@
     const pop = $('#shape-settings-popover');
     const r = node.getBoundingClientRect();
     pop.innerHTML = `
-      <b>Shape Settings</b>
-      <div class="pop-row"><span>Border</span><input type="color" id="sh-bc" value="${sh.borderColor || '#3b82f6'}"></div>
-      <div class="pop-row"><span>Fill</span><input type="color" id="sh-fc" value="#3b82f6"></div>
-      <div class="pop-row"><span>Thickness</span><input type="range" id="sh-bw" min="1" max="12" value="${sh.borderWidth ?? 2}"></div>
-      <button id="sh-del" class="ui-btn small">Delete Shape</button>
+      <b>${t('shapeSettings')}</b>
+      <div class="pop-row"><span>${t('borderColor')}</span><input type="color" id="sh-bc" value="${sh.borderColor || '#4f46e5'}"></div>
+      <div class="pop-row"><span>${t('fillColor')}</span><input type="color" id="sh-fc" value="${sh.fillHex || '#4f46e5'}"></div>
+      <div class="pop-row"><span>${t('thickness')}</span><input type="range" id="sh-bw" min="1" max="12" value="${sh.borderWidth ?? 2}"></div>
+      <button id="sh-del" class="ui-btn small danger">${t('deleteShape')}</button>
     `;
     positionPopover(pop, r.right + 8, r.top);
     $('#sh-bc', pop).oninput = (e) => { sh.borderColor = e.target.value; renderWorkspace(); persistState(); };
-    $('#sh-fc', pop).oninput = (e) => { sh.fillColor = e.target.value + '44'; renderWorkspace(); persistState(); };
+    $('#sh-fc', pop).oninput = (e) => { sh.fillHex = e.target.value; renderWorkspace(); persistState(); };
     $('#sh-bw', pop).oninput = (e) => { sh.borderWidth = +e.target.value; renderWorkspace(); persistState(); };
     $('#sh-del', pop).onclick = () => {
       pushUndo();
       b.shapes = b.shapes.filter((x) => x.id !== sh.id);
-      closeAllPopovers();
-      renderWorkspace();
-      persistState();
+      closeAllPopovers(); renderWorkspace(); persistState();
     };
   }
 
@@ -1086,41 +1107,43 @@
     closeAllPopovers();
     const pop = $('#block-settings-popover');
     const r = anchorBtn.getBoundingClientRect();
-
     const makeSwatches = (prop) => RAINBOW_PALETTE.map((col) =>
       `<button class="swatch ${(b[prop] === col) ? 'active' : ''}" data-prop="${prop}" data-col="${col}" style="background:${col}"></button>`
     ).join('');
 
     pop.innerHTML = `
-      <b>Block Settings</b>
+      <b>${t('blockSettings')}</b>
       <div class="pop-row">
-        <span>Width: ${b.width === 'auto' ? 'Free' : 'Fixed'}</span>
-        <button id="bs-toggle-w" class="ui-btn small">${b.width === 'auto' ? 'Fix' : 'Free'}</button>
+        <span>${t('widthLabel')}: ${b.width === 'auto' ? t('free') : t('fixed')}</span>
+        <button id="bs-toggle-w" class="ui-btn small">${b.width === 'auto' ? t('fixBtn') : t('freeBtn')}</button>
       </div>
       <div class="pop-row">
-        <span>Height: ${b.height === 'auto' ? 'Free' : 'Fixed'}</span>
-        <button id="bs-toggle-h" class="ui-btn small">${b.height === 'auto' ? 'Fix' : 'Free'}</button>
+        <span>${t('heightLabel')}: ${b.height === 'auto' ? t('free') : t('fixed')}</span>
+        <button id="bs-toggle-h" class="ui-btn small">${b.height === 'auto' ? t('fixBtn') : t('freeBtn')}</button>
       </div>
       <div class="pop-row">
-        <span>Border width (${b.borderWidth ?? 2}px)</span>
+        <span>${t('borderWidth')} (${b.borderWidth ?? 2}px)</span>
         <input type="range" id="bs-bw" min="0" max="20" value="${b.borderWidth ?? 2}">
       </div>
-      <div><small>Border color:</small><div class="palette-grid">${makeSwatches('borderColor')}</div></div>
-      <div><small>Block background:</small><div class="palette-grid">${makeSwatches('bgColor')}</div></div>
-      <div><small>Title & text color:</small><div class="palette-grid">${makeSwatches('textColor')}</div></div>
-      <button id="bs-del" class="ui-btn small">${t('delete')}</button>
+      <div><small>${t('borderColor')}:</small><div class="palette-grid">${makeSwatches('borderColor')}</div></div>
+      <div><small>${t('blockBg')}:</small><div class="palette-grid">${makeSwatches('bgColor')}</div></div>
+      <div><small>${t('textColor')}:</small><div class="palette-grid">${makeSwatches('textColor')}</div></div>
+      <button id="bs-del" class="ui-btn small danger">${t('delete')}</button>
     `;
-
     positionPopover(pop, r.right + 8, r.top);
 
     const blockEl = $(`.g-block[data-id="${b.id}"]`);
     $('#bs-toggle-w', pop).onclick = () => {
-      b.width = b.width === 'auto' ? Math.round(blockEl.getBoundingClientRect().width / getActiveCanvas().viewport.zoom) : 'auto';
-      renderWorkspace(); openBlockSettingsPopover(b, $(`.g-block[data-id="${b.id}"] [data-act="settings"]`)); persistState();
+      b.width = b.width === 'auto' ? Math.round(blockEl.offsetWidth) : 'auto';
+      renderWorkspace();
+      openBlockSettingsPopover(b, $(`.g-block[data-id="${b.id}"] [data-act="settings"]`));
+      persistState();
     };
     $('#bs-toggle-h', pop).onclick = () => {
-      b.height = b.height === 'auto' ? Math.round(blockEl.getBoundingClientRect().height / getActiveCanvas().viewport.zoom) : 'auto';
-      renderWorkspace(); openBlockSettingsPopover(b, $(`.g-block[data-id="${b.id}"] [data-act="settings"]`)); persistState();
+      b.height = b.height === 'auto' ? Math.round(blockEl.offsetHeight) : 'auto';
+      renderWorkspace();
+      openBlockSettingsPopover(b, $(`.g-block[data-id="${b.id}"] [data-act="settings"]`));
+      persistState();
     };
     $('#bs-bw', pop).oninput = (e) => {
       b.borderWidth = +e.target.value;
@@ -1140,9 +1163,7 @@
       const c = getActiveCanvas();
       c.blocks = c.blocks.filter((x) => x.id !== b.id);
       c.connections = c.connections.filter((cn) => cn.from.blockId !== b.id && cn.to.blockId !== b.id);
-      closeAllPopovers();
-      renderWorkspace();
-      persistState();
+      closeAllPopovers(); renderWorkspace(); persistState();
     };
   }
 
@@ -1170,7 +1191,7 @@
       style: 'solid',
       thickness: 2,
       arrow: true,
-      color: '#3b82f6',
+      color: '#4f46e5',
       label: '',
       bendOffset: { x: 0, y: 0 }
     });
@@ -1185,8 +1206,7 @@
     const b = c.blocks.find((x) => x.id === blockId);
     const el = $(`.g-block[data-id="${blockId}"]`);
     if (!b || !el) return null;
-    const w = el.offsetWidth;
-    const h = el.offsetHeight;
+    const w = el.offsetWidth, h = el.offsetHeight;
     if (side === 'top') return { x: b.x + w / 2, y: b.y };
     if (side === 'bottom') return { x: b.x + w / 2, y: b.y + h };
     if (side === 'left') return { x: b.x, y: b.y + h / 2 };
@@ -1207,22 +1227,27 @@
       if (!p1 || !p2) return;
       const x1 = p1.x + OFFSET, y1 = p1.y + OFFSET;
       const x2 = p2.x + OFFSET, y2 = p2.y + OFFSET;
-      const col = cn.color || '#3b82f6';
+      const col = cn.color || '#4f46e5';
       defs += `<marker id="arr-${cn.id}" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6 Z" fill="${col}"/></marker>`;
 
-      const mx = (x1 + x2) / 2 + (cn.bendOffset?.x || 0);
-      const my = (y1 + y2) / 2 + (cn.bendOffset?.y || 0);
-      const d = cn.curved ? `M ${x1} ${y1} Q ${mx} ${my} ${x2} ${y2}` : `M ${x1} ${y1} L ${x2} ${y2}`;
+      const cx = (x1 + x2) / 2 + (cn.bendOffset?.x || 0);
+      const cy = (y1 + y2) / 2 + (cn.bendOffset?.y || 0);
+      const d = cn.curved ? `M ${x1} ${y1} Q ${cx} ${cy} ${x2} ${y2}` : `M ${x1} ${y1} L ${x2} ${y2}`;
+
+      // Точна середина лінії або квадратичної кривої Безьє B(0.5)
+      const lx = cn.curved ? 0.25 * x1 + 0.5 * cx + 0.25 * x2 : (x1 + x2) / 2;
+      const ly = cn.curved ? 0.25 * y1 + 0.5 * cy + 0.25 * y2 : (y1 + y2) / 2;
       const dash = cn.style === 'dashed' ? '8,6' : cn.style === 'dotted' ? '2,5' : '';
       const markerAttr = cn.arrow ? `marker-end="url(#arr-${cn.id})"` : '';
+      const labelW = Math.max(64, (cn.label || '').length * 7 + 18);
 
       body += `
         <g data-conn-id="${cn.id}">
-          <path d="${d}" fill="none" stroke="transparent" stroke-width="16" class="conn-hit"/>
+          <path d="${d}" fill="none" stroke="transparent" stroke-width="18" class="conn-hit"/>
           <path d="${d}" fill="none" stroke="${col}" stroke-width="${cn.thickness || 2}" ${dash ? `stroke-dasharray="${dash}"` : ''} ${markerAttr}/>
-          ${cn.label ? `<g class="conn-label-g" transform="translate(${mx},${my})">
-            <rect x="-40" y="-12" width="80" height="22" rx="6" fill="var(--bg-surface)" stroke="${col}" stroke-width="1"/>
-            <text x="0" y="3" text-anchor="middle" font-size="11" fill="var(--text-main)">${cn.label}</text>
+          ${cn.label ? `<g class="conn-label-g" transform="translate(${lx},${ly})">
+            <rect x="${-labelW / 2}" y="-12" width="${labelW}" height="24" rx="8" fill="var(--bg-surface)" stroke="${col}" stroke-width="1.2"/>
+            <text x="0" y="4" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--text-main)">${escHtml(cn.label)}</text>
           </g>` : ''}
         </g>
       `;
@@ -1233,25 +1258,27 @@
     $$('[data-conn-id]', svg).forEach((g) => {
       const cn = c.connections.find((x) => x.id === g.dataset.connId);
       if (!cn) return;
-      g.addEventListener('click', (e) => {
-        e.stopPropagation();
-        openConnSettingsPopover(cn, e.clientX, e.clientY);
-      });
+      let dragged = false;
+
       g.addEventListener('pointerdown', (e) => {
-        if (!cn.curved) return;
         e.stopPropagation();
+        dragged = false;
         const st = { px: e.clientX, py: e.clientY, ox: cn.bendOffset?.x || 0, oy: cn.bendOffset?.y || 0 };
         const mv = (ev) => {
+          const dist = Math.hypot(ev.clientX - st.px, ev.clientY - st.py);
+          if (dist > 4) dragged = true;
+          if (!cn.curved) return;
           cn.bendOffset = {
-            x: st.ox + (ev.clientX - st.px) / c.viewport.zoom,
-            y: st.oy + (ev.clientY - st.py) / c.viewport.zoom
+            x: st.ox + ((ev.clientX - st.px) * 2) / c.viewport.zoom,
+            y: st.oy + ((ev.clientY - st.py) * 2) / c.viewport.zoom
           };
           renderConnections();
         };
-        const up = () => {
+        const up = (ev) => {
           window.removeEventListener('pointermove', mv);
           window.removeEventListener('pointerup', up);
-          persistState();
+          if (dragged) persistState();
+          else openConnSettingsPopover(cn, ev.clientX, ev.clientY);
         };
         window.addEventListener('pointermove', mv);
         window.addEventListener('pointerup', up);
@@ -1263,25 +1290,25 @@
     closeAllPopovers();
     const pop = $('#conn-settings-popover');
     pop.innerHTML = `
-      <b>Connection</b>
-      <div class="pop-row"><span>Label</span><input id="cn-lbl" class="dialog-input" style="width:140px;height:28px" value="${cn.label || ''}"></div>
-      <div class="pop-row"><span>Curve</span>
+      <b>${t('connSettings')}</b>
+      <div class="pop-row"><span>${t('label')}</span><input id="cn-lbl" class="dialog-input" style="width:145px;height:30px" value="${escHtml(cn.label || '')}"></div>
+      <div class="pop-row"><span>${t('curve')}</span>
         <select id="cn-curv" class="rt-select">
-          <option value="1" ${cn.curved ? 'selected' : ''}>Flexible curve</option>
-          <option value="0" ${!cn.curved ? 'selected' : ''}>Straight fixed</option>
+          <option value="1" ${cn.curved ? 'selected' : ''}>${t('flexibleCurve')}</option>
+          <option value="0" ${!cn.curved ? 'selected' : ''}>${t('straightFixed')}</option>
         </select>
       </div>
-      <div class="pop-row"><span>Style</span>
+      <div class="pop-row"><span>${t('style')}</span>
         <select id="cn-sty" class="rt-select">
-          <option value="solid" ${cn.style === 'solid' ? 'selected' : ''}>Solid</option>
-          <option value="dashed" ${cn.style === 'dashed' ? 'selected' : ''}>Dashed</option>
-          <option value="dotted" ${cn.style === 'dotted' ? 'selected' : ''}>Dotted</option>
+          <option value="solid" ${cn.style === 'solid' ? 'selected' : ''}>${t('solid')}</option>
+          <option value="dashed" ${cn.style === 'dashed' ? 'selected' : ''}>${t('dashed')}</option>
+          <option value="dotted" ${cn.style === 'dotted' ? 'selected' : ''}>${t('dotted')}</option>
         </select>
       </div>
-      <div class="pop-row"><span>Thickness</span><input type="range" id="cn-th" min="1" max="10" value="${cn.thickness || 2}"></div>
-      <div class="pop-row"><span>Arrow</span><input type="checkbox" id="cn-arr" ${cn.arrow ? 'checked' : ''}></div>
-      <div class="pop-row"><span>Color</span><input type="color" id="cn-col" value="${cn.color || '#3b82f6'}"></div>
-      <button id="cn-del" class="ui-btn small">Delete Connection</button>
+      <div class="pop-row"><span>${t('thickness')}</span><input type="range" id="cn-th" min="1" max="10" value="${cn.thickness || 2}"></div>
+      <div class="pop-row"><span>${t('arrow')}</span><input type="checkbox" id="cn-arr" ${cn.arrow ? 'checked' : ''}></div>
+      <div class="pop-row"><span>${t('color')}</span><input type="color" id="cn-col" value="${cn.color || '#4f46e5'}"></div>
+      <button id="cn-del" class="ui-btn small danger">${t('deleteConn')}</button>
     `;
     positionPopover(pop, cx + 10, cy + 10);
     const upd = () => {
@@ -1299,9 +1326,7 @@
       pushUndo();
       const c = getActiveCanvas();
       c.connections = c.connections.filter((x) => x.id !== cn.id);
-      closeAllPopovers();
-      renderConnections();
-      persistState();
+      closeAllPopovers(); renderConnections(); persistState();
     };
   }
 
@@ -1309,14 +1334,14 @@
   function openPaperclipPopover() {
     const c = getActiveCanvas();
     if (!c || !savedSelectionRange || savedSelectionRange.collapsed) {
-      alert('Select some text inside a block first.');
+      alert(t('selectTextFirst'));
       return;
     }
     closeAllPopovers();
     const pop = $('#paperclip-popover');
     const r = $('#tb-paperclip').getBoundingClientRect();
-    pop.innerHTML = `<b>Link selection to block:</b>` + c.blocks.map((b) =>
-      `<button class="pop-item" data-target="${b.id}">📎 ${b.title || 'Untitled'}</button>`
+    pop.innerHTML = `<b>${t('linkPrompt')}</b>` + c.blocks.map((b) =>
+      `<button class="pop-item" data-target="${b.id}">📎 ${escHtml(b.title || t('untitledCanvas'))}</button>`
     ).join('');
     positionPopover(pop, r.left, r.bottom + 8);
     $$('.pop-item', pop).forEach((btn) => {
@@ -1353,18 +1378,18 @@
     persistState();
   }
 
-  // === ЕКСПОРТ PNG / PDF ===
+  // === ЕКСПОРТ УСЬОГО ПОЛОТНА АБО ОДНОГО БЛОКА (PNG / PDF) ===
   function openExportPopover() {
     closeAllPopovers();
     const pop = $('#export-popover');
     const r = $('#tb-export').getBoundingClientRect();
     pop.innerHTML = `
-      <b>Export</b>
-      <button class="pop-item" id="exp-all-png">Canvas → PNG</button>
-      <button class="pop-item" id="exp-all-pdf">Canvas → PDF</button>
+      <b>${t('exportTitle')}</b>
+      <button class="pop-item" id="exp-all-png">${t('expAllPng')}</button>
+      <button class="pop-item" id="exp-all-pdf">${t('expAllPdf')}</button>
       ${selectedBlockId ? `
-        <button class="pop-item" id="exp-blk-png">Selected Block → PNG</button>
-        <button class="pop-item" id="exp-blk-pdf">Selected Block → PDF</button>
+        <button class="pop-item" id="exp-blk-png">${t('expBlkPng')}</button>
+        <button class="pop-item" id="exp-blk-pdf">${t('expBlkPdf')}</button>
       ` : ''}
     `;
     positionPopover(pop, r.right - 220, r.bottom + 8);
@@ -1378,10 +1403,50 @@
 
   async function runExport(singleBlock, type) {
     closeAllPopovers();
-    const target = singleBlock && selectedBlockId ? $(`.g-block[data-id="${selectedBlockId}"]`) : $('#canvas-viewport');
-    if (!target) return;
-    if (typeof window.html2canvas === 'function') {
-      const canvasImg = await window.html2canvas(target, { backgroundColor: state.theme === 'dark' ? '#15171b' : '#f3f4f6', scale: 2 });
+    const bg = state.theme === 'dark' ? '#121418' : '#f4f5f7';
+    if (typeof window.html2canvas !== 'function') {
+      if (type === 'pdf') window.print();
+      return;
+    }
+
+    let targetEl = null;
+    let tempClone = null;
+
+    if (singleBlock && selectedBlockId) {
+      targetEl = $(`.g-block[data-id="${selectedBlockId}"]`);
+    } else {
+      const c = getActiveCanvas();
+      const blocks = $$('.g-block');
+      if (blocks.length) {
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        c.blocks.forEach((b) => {
+          const dom = $(`.g-block[data-id="${b.id}"]`);
+          const w = dom ? dom.offsetWidth : 300;
+          const h = dom ? dom.offsetHeight : 160;
+          minX = Math.min(minX, b.x);
+          minY = Math.min(minY, b.y);
+          maxX = Math.max(maxX, b.x + w);
+          maxY = Math.max(maxY, b.y + h);
+        });
+        const pad = 48;
+        const fullW = Math.max(400, maxX - minX + pad * 2);
+        const fullH = Math.max(300, maxY - minY + pad * 2);
+
+        tempClone = document.createElement('div');
+        tempClone.style.cssText = `position:fixed;left:-99999px;top:0;width:${fullW}px;height:${fullH}px;background:${bg};overflow:hidden;`;
+        const worldClone = $('#canvas-world').cloneNode(true);
+        worldClone.style.transform = `translate(${-minX + pad}px, ${-minY + pad}px) scale(1)`;
+        $$('.resize-handle, .conn-anchor, .g-header-actions', worldClone).forEach((n) => n.remove());
+        tempClone.appendChild(worldClone);
+        document.body.appendChild(tempClone);
+        targetEl = tempClone;
+      } else {
+        targetEl = $('#canvas-viewport');
+      }
+    }
+
+    try {
+      const canvasImg = await window.html2canvas(targetEl, { backgroundColor: bg, scale: 2, useCORS: true });
       const dataUrl = canvasImg.toDataURL('image/png');
       if (type === 'png') {
         const a = document.createElement('a');
@@ -1390,37 +1455,48 @@
         a.click();
       } else if (window.jspdf?.jsPDF) {
         const { jsPDF } = window.jspdf;
-        const pdf = new jsPDF({ orientation: canvasImg.width > canvasImg.height ? 'l' : 'p', unit: 'px', format: [canvasImg.width, canvasImg.height] });
+        const pdf = new jsPDF({
+          orientation: canvasImg.width > canvasImg.height ? 'l' : 'p',
+          unit: 'px',
+          format: [canvasImg.width, canvasImg.height]
+        });
         pdf.addImage(dataUrl, 'PNG', 0, 0, canvasImg.width, canvasImg.height);
         pdf.save(`grimoire-${Date.now()}.pdf`);
       } else {
         window.print();
       }
-    } else if (type === 'pdf') {
-      window.print();
-    } else {
-      alert('PNG export requires html2canvas (cached after first online launch).');
+    } finally {
+      if (tempClone) tempClone.remove();
     }
   }
 
-  // === GOOGLE DRIVE (ОAUTH + BEST-EFFORT SYNC) ===
+  // === GOOGLE DRIVE (ЧИТАННЯ, ЗЛИТТЯ Й BEST-EFFORT ЗАПИС) ===
   function openDriveDialog() {
     showDialog(`
-      <h3 style="margin:0">Google Drive Sync</h3>
-      <small>Enter OAuth 2.0 Client ID (Web) to connect your Drive folder <b>Grimoire_Canvases</b>:</small>
-      <input id="gd-cid" class="dialog-input" placeholder="xxxx.apps.googleusercontent.com" value="${state.driveClientId || ''}">
+      <h3 style="margin:0">${t('driveTitle')}</h3>
+      <small>${t('driveHint')}</small>
+      <input id="gd-cid" class="dialog-input" placeholder="xxxx.apps.googleusercontent.com" value="${escHtml(state.driveClientId || '')}">
       <div style="display:flex;flex-wrap:wrap;gap:8px">
-        <button id="gd-auth" class="ui-btn primary">Authorize & Sync</button>
-        <button id="gd-close" class="ui-btn">Close</button>
+        <button id="gd-auth" class="ui-btn primary">${t('driveSyncBtn')}</button>
+        ${driveToken ? `<button id="gd-out" class="ui-btn danger">${t('driveSignOut')}</button>` : ''}
+        <button id="gd-close" class="ui-btn">${t('close')}</button>
       </div>
       <small id="gd-status" style="color:var(--text-muted)"></small>
     `, (card, close) => {
       $('#gd-close', card).onclick = close;
+      const outBtn = $('#gd-out', card);
+      if (outBtn) {
+        outBtn.onclick = () => {
+          if (driveToken && window.google?.accounts?.oauth2) google.accounts.oauth2.revoke(driveToken);
+          driveToken = null;
+          close();
+        };
+      }
       $('#gd-auth', card).onclick = () => {
         state.driveClientId = $('#gd-cid', card).value.trim();
         persistState(true);
         if (!state.driveClientId || !window.google?.accounts?.oauth2) {
-          $('#gd-status', card).textContent = 'Google Identity script not ready or missing Client ID.';
+          $('#gd-status', card).textContent = t('driveNeedClient');
           return;
         }
         const client = google.accounts.oauth2.initTokenClient({
@@ -1429,12 +1505,12 @@
           callback: async (resp) => {
             if (!resp.access_token) return;
             driveToken = resp.access_token;
-            $('#gd-status', card).textContent = 'Syncing...';
+            $('#gd-status', card).textContent = '...';
             try {
               await syncWithGoogleDrive();
-              $('#gd-status', card).textContent = 'Synced successfully!';
+              $('#gd-status', card).textContent = t('driveSynced');
             } catch (err) {
-              $('#gd-status', card).textContent = 'Best-effort sync warning: ' + err.message;
+              $('#gd-status', card).textContent = 'Best-effort sync: ' + err.message;
             }
           }
         });
@@ -1447,7 +1523,7 @@
     if (!driveToken) return;
     const headers = { Authorization: `Bearer ${driveToken}` };
     const q = encodeURIComponent("name='Grimoire_Canvases' and mimeType='application/vnd.google-apps.folder' and trashed=false");
-    let res = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}`, { headers }).then((r) => r.json());
+    const res = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}`, { headers }).then((r) => r.json());
     let folderId = res.files?.[0]?.id;
     if (!folderId) {
       const created = await fetch('https://www.googleapis.com/drive/v3/files', {
@@ -1457,22 +1533,47 @@
       }).then((r) => r.json());
       folderId = created.id;
     }
-    // Best-effort запис кожного полотна JSON
+
+    // 1. Читання полотен із Google Drive
+    const listQ = encodeURIComponent(`'${folderId}' in parents and mimeType='application/json' and trashed=false`);
+    const remoteList = await fetch(`https://www.googleapis.com/drive/v3/files?q=${listQ}&fields=files(id,name)`, { headers }).then((r) => r.json());
+    const remoteByName = new Map();
+
+    for (const f of (remoteList.files || [])) {
+      remoteByName.set(f.name, f.id);
+      try {
+        const remoteCanvas = await fetch(`https://www.googleapis.com/drive/v3/files/${f.id}?alt=media`, { headers }).then((r) => r.json());
+        if (remoteCanvas && remoteCanvas.id) {
+          const localIdx = state.canvases.findIndex((c) => c.id === remoteCanvas.id);
+          if (localIdx === -1) state.canvases.push(remoteCanvas);
+          else if ((remoteCanvas.updatedAt || 0) > (state.canvases[localIdx].updatedAt || 0)) {
+            state.canvases[localIdx] = remoteCanvas;
+          }
+        }
+      } catch { /* ignore broken remote item */ }
+    }
+
+    persistState(true);
+    renderCanvasList();
+
+    // 2. Best-effort запис локальних полотен на Drive
     for (const c of state.canvases) {
-      const fq = encodeURIComponent(`name='${c.id}.json' and '${folderId}' in parents and trashed=false`);
-      const existing = await fetch(`https://www.googleapis.com/drive/v3/files?q=${fq}`, { headers }).then((r) => r.json());
-      const meta = { name: `${c.id}.json`, parents: existing.files?.[0] ? undefined : [folderId] };
-      const form = new FormData();
-      form.append('metadata', new Blob([JSON.stringify(meta)], { type: 'application/json' }));
-      form.append('file', new Blob([JSON.stringify(c)], { type: 'application/json' }));
-      const url = existing.files?.[0]
-        ? `https://www.googleapis.com/upload/drive/v3/files/${existing.files[0].id}?uploadType=multipart`
-        : 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart';
-      await fetch(url, { method: existing.files?.[0] ? 'PATCH' : 'POST', headers, body: form });
+      try {
+        const fileName = `${c.id}.json`;
+        const existingId = remoteByName.get(fileName);
+        const meta = existingId ? { name: fileName } : { name: fileName, parents: [folderId] };
+        const form = new FormData();
+        form.append('metadata', new Blob([JSON.stringify(meta)], { type: 'application/json' }));
+        form.append('file', new Blob([JSON.stringify(c)], { type: 'application/json' }));
+        const url = existingId
+          ? `https://www.googleapis.com/upload/drive/v3/files/${existingId}?uploadType=multipart`
+          : 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart';
+        await fetch(url, { method: existingId ? 'PATCH' : 'POST', headers, body: form });
+      } catch { /* best-effort write */ }
     }
   }
 
-  // === ДОПОМІЖНІ ФУНКЦІЇ UI ===
+  // === ДОПОМІЖНІ UI ===
   function closeAllPopovers() {
     $$('.floating-panel:not(.richtext-bar)').forEach((p) => p.classList.add('hidden'));
   }
@@ -1497,7 +1598,7 @@
     return b;
   }
 
-  // === ПОДІЇ ІНТЕРФЕЙСУ ===
+  // === ПОДІЇ ===
   function bindEvents() {
     $('#lang-select').onchange = (e) => { state.lang = e.target.value; applyLanguage(); persistState(); };
     $('#menu-theme-btn').onclick = () => { state.theme = state.theme === 'light' ? 'dark' : 'light'; applyTheme(); persistState(); };
@@ -1573,7 +1674,7 @@
           pushUndo();
           const b = ensureTargetBlock();
           b.images = b.images || [];
-          b.images.push({ id: uid(), src: r.result, width: 240, height: 0, radius: 4, borderWidth: 0, fit: 'contain' });
+          b.images.push({ id: uid(), src: r.result, width: 240, height: 0, radius: 6, borderWidth: 0, fit: 'contain' });
           markBlockEdited(b);
           renderWorkspace();
           persistState();
@@ -1615,7 +1716,10 @@
       };
     });
 
-    $('#tb-paperclip').onclick = (e) => { e.stopPropagation(); openPaperclipPopover(); };
+    const pcBtn = $('#tb-paperclip');
+    pcBtn.addEventListener('pointerdown', (e) => e.preventDefault());
+    pcBtn.onclick = (e) => { e.stopPropagation(); openPaperclipPopover(); };
+
     $('#tb-locate').onclick = () => {
       const c = getActiveCanvas();
       if (c?.blocks[0]) focusCameraOnBlock(c.blocks[0].id);
@@ -1627,11 +1731,9 @@
       if (c) { c.viewport.zoom = 1; applyViewportTransform(); persistState(); }
     };
     $('#tb-export').onclick = (e) => { e.stopPropagation(); openExportPopover(); };
-
     $('#btn-undo').onclick = performUndo;
     $('#btn-redo').onclick = performRedo;
 
-    // Rich text панель
     $$('#richtext-bar .rt-btn').forEach((btn) => {
       btn.onmousedown = (e) => e.preventDefault();
       btn.onclick = () => document.execCommand(btn.dataset.cmd, false, null);
@@ -1640,14 +1742,12 @@
     $('#rt-size').onchange = (e) => document.execCommand('fontSize', false, e.target.value);
     $('#rt-color').oninput = (e) => document.execCommand('foreColor', false, e.target.value);
 
-    // Збереження виділення тексту для скріпки
     document.addEventListener('selectionchange', () => {
       const sel = window.getSelection();
       if (sel && sel.rangeCount > 0) {
         const r = sel.getRangeAt(0);
-        if (r.commonAncestorContainer && (r.commonAncestorContainer.nodeType === 3 ? r.commonAncestorContainer.parentElement : r.commonAncestorContainer).closest('.g-rich-content')) {
-          savedSelectionRange = r.cloneRange();
-        }
+        const node = r.commonAncestorContainer.nodeType === 3 ? r.commonAncestorContainer.parentElement : r.commonAncestorContainer;
+        if (node && node.closest('.g-rich-content')) savedSelectionRange = r.cloneRange();
       }
     });
 
@@ -1665,15 +1765,11 @@
 
   // === ІНІЦІАЛІЗАЦІЯ ===
   async function init() {
-    if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('./sw.js').catch(() => {});
-    }
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
     const saved = await idb.get('app_state');
-    if (saved && Array.isArray(saved.canvases)) {
-      state = saved;
-    } else {
-      state.canvases = [createCanvasObject()];
-    }
+    if (saved && Array.isArray(saved.canvases)) state = saved;
+    else state.canvases = [createCanvasObject()];
+
     applyTheme();
     await loadLogoAsset();
     bindEvents();
