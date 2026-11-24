@@ -41,6 +41,65 @@ jobs:
           npx cap add android
           npx cap sync android
 
+      - name: Generate Android App Icon from logo
+        run: |
+          python3 -m pip install --quiet pillow
+          python3 - << 'EOF'
+          import os
+          from PIL import Image
+
+          logo_path = "www/logo.png"
+          if not os.path.exists(logo_path):
+              print("Logo not found, skipping icon generation")
+              exit(0)
+
+          img = Image.open(logo_path).convert("RGBA")
+          px = img.load()
+          w, h = img.size
+          for y in range(h):
+              for x in range(w):
+                  r, g, b, a = px[x, y]
+                  if r > 225 and g > 225 and b > 225:
+                      px[x, y] = (r, g, b, 0)
+
+          bbox = img.getbbox()
+          if bbox:
+              img = img.crop(bbox)
+
+          res_dir = "android/app/src/main/res"
+
+          def fit_canvas(src, size, pad, bg=None):
+              canvas = Image.new("RGBA", (size, size), bg if bg else (0, 0, 0, 0))
+              inner = int(size * (1 - 2 * pad))
+              c = src.copy()
+              c.thumbnail((inner, inner), Image.Resampling.LANCZOS)
+              canvas.paste(c, ((size - c.width) // 2, (size - c.height) // 2), c)
+              return canvas
+
+          for dpi, sz in {"mdpi": 108, "hdpi": 162, "xhdpi": 216, "xxhdpi": 324, "xxxhdpi": 432}.items():
+              d = os.path.join(res_dir, f"mipmap-{dpi}")
+              os.makedirs(d, exist_ok=True)
+              fit_canvas(img, sz, 0.22, None).save(os.path.join(d, "ic_launcher_foreground.png"))
+
+          for dpi, sz in {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}.items():
+              d = os.path.join(res_dir, f"mipmap-{dpi}")
+              os.makedirs(d, exist_ok=True)
+              ic = fit_canvas(img, sz, 0.14, (255, 255, 255, 255))
+              ic.save(os.path.join(d, "ic_launcher.png"))
+              ic.save(os.path.join(d, "ic_launcher_round.png"))
+
+          os.makedirs(os.path.join(res_dir, "values"), exist_ok=True)
+          with open(os.path.join(res_dir, "values", "ic_launcher_background.xml"), "w") as f:
+              f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#FFFFFF</color>\n</resources>\n')
+
+          anydpi = os.path.join(res_dir, "mipmap-anydpi-v26")
+          os.makedirs(anydpi, exist_ok=True)
+          adaptive = '<?xml version="1.0" encoding="utf-8"?>\n<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n    <background android:drawable="@color/ic_launcher_background"/>\n    <foreground android:drawable="@mipmap/ic_launcher_foreground"/>\n</adaptive-icon>\n'
+          for name in ("ic_launcher.xml", "ic_launcher_round.xml"):
+              with open(os.path.join(anydpi, name), "w") as f:
+                  f.write(adaptive)
+          EOF
+
       - name: Build Debug APK
         run: |
           cd android
