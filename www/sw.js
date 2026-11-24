@@ -1,12 +1,15 @@
-const CACHE_NAME = 'grimoire-v1.0';
+const CACHE_NAME = 'grimoire-v1.1';
 const ASSETS = [
   './',
   './index.html',
   './styles.css',
   './i18n.js',
+  './features.js',
   './app.js',
   './manifest.json',
-  './logo.png'
+  './logo.png',
+  './libs/html2canvas.min.js',
+  './libs/jspdf.umd.min.js'
 ];
 
 self.addEventListener('install', (e) => {
