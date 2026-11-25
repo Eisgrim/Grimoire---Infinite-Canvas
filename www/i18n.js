@@ -3,6 +3,8 @@ window.GRIMOIRE_I18N = {
     subtitle: 'made by Eisgrim · v1.0', splashSub: 'made by Eisgrim', splashVer: 'v1.0',
     driveBtn: 'Google Drive', newCanvas: '+ New Canvas', untitledCanvas: 'Untitled Canvas', blocksCount: 'blocks',
     backupExport: 'Export .grimoire', backupImport: 'Import .grimoire', backupImported: 'Backup imported!',
+    savedToDownloads: 'Saved to: ', invalidBackup: 'Invalid .grimoire backup file.', micDenied: 'Microphone permission is required for voice notes.',
+    driveWebOnly: 'Google Drive web OAuth works in browser PWA over HTTPS. Use .grimoire backup in APK/Windows.',
     rename: 'Rename', icon: 'Icon', duplicate: 'Duplicate', delete: 'Delete', cancel: 'Cancel', close: 'Close', save: 'OK',
     toolNewBlock: 'New Block', toolShapes: 'Shapes inside block', toolTable: 'Insert Table', toolConnect: 'Connections',
     toolImage: 'Insert Image', toolTemplates: 'Templates', toolPaperclip: 'Link text to block', toolTheme: 'Switch Theme',
@@ -34,12 +36,9 @@ window.GRIMOIRE_I18N = {
     starterDescBody: 'Grimoire — Infinite Canvas is a cross-platform workspace (PWA, Android, Windows) for visual thinking. Supports rich text, sketches, voice notes, tables, shapes, sections, links, and connections.',
     starterHotkeysTitle: 'Actions & Hotkeys', starterToolsTitle: 'Toolbar Guide', hkAction: 'Action', hkKey: 'Shortcut / Gesture', toolColIcon: 'Icon', toolColDesc: 'Tool & Description',
     hotkeysRows: [
-      ['Pan canvas', 'Drag empty area'],
-      ['Zoom canvas', 'Mouse wheel / 2-finger pinch'],
-      ['Multi-select', 'Shift + Drag on canvas (or 2s hold)'],
-      ['Move / Lock / Collapse', 'Drag ‖, click 🔒 or ▾ on block'],
-      ['Resize block', 'Drag edges/corners or set px in ⋮'],
-      ['Markdown quick-input', '# Heading, - [ ] Task, --- Divider']
+      ['Pan canvas', 'Drag empty area'], ['Zoom canvas', 'Mouse wheel / 2-finger pinch'],
+      ['Multi-select', 'Shift + Drag on canvas (or long-hold)'], ['Move / Lock / Collapse', 'Drag ‖, click 🔒 or ▾ on block'],
+      ['Resize block', 'Drag edges/corners or set px in ⋮'], ['Markdown quick-input', '# Heading, - [ ] Task, --- Divider']
     ],
     toolsDesc: {
       home: 'Return to canvases menu (auto-saves)', newBlock: 'Create a new block on canvas',
@@ -54,6 +53,8 @@ window.GRIMOIRE_I18N = {
     subtitle: 'made by Eisgrim · версія 1.0', splashSub: 'made by Eisgrim', splashVer: 'версія 1.0',
     driveBtn: 'Google Drive', newCanvas: '+ Нове полотно', untitledCanvas: 'Нове полотно', blocksCount: 'блоків',
     backupExport: 'Бекап .grimoire', backupImport: 'Імпорт .grimoire', backupImported: 'Резервну копію імпортовано!',
+    savedToDownloads: 'Збережено: ', invalidBackup: 'Некоректний файл резервної копії .grimoire.', micDenied: 'Потрібен дозвіл на мікрофон для голосової нотатки.',
+    driveWebOnly: 'Веб-авторизація Google Drive працює у браузерній PWA (HTTPS). Для APK/Windows використовуйте бекап .grimoire.',
     rename: 'Перейменувати', icon: 'Іконка', duplicate: 'Дублювати', delete: 'Видалити', cancel: 'Скасувати', close: 'Закрити', save: 'Зберегти',
     toolNewBlock: 'Новий блок', toolShapes: 'Фігури всередині блока', toolTable: 'Вставити таблицю', toolConnect: 'Зв’язки між блоками',
     toolImage: 'Вставити зображення', toolTemplates: 'Шаблони', toolPaperclip: 'Посилання тексту на блок', toolTheme: 'Змінити тему',
@@ -85,12 +86,9 @@ window.GRIMOIRE_I18N = {
     starterDescBody: 'Grimoire — Infinite Canvas — кросплатформений простір для нотаток і візуального мислення. Підтримує текст, скетчі, голосові нотатки, фігури, таблиці, секції, скріпки та зв’язки.',
     starterHotkeysTitle: 'Дії та гарячі клавіші', starterToolsTitle: 'Інструменти панелі', hkAction: 'Дія', hkKey: 'Клавіша / Жест', toolColIcon: 'Іконка', toolColDesc: 'Інструмент і пояснення',
     hotkeysRows: [
-      ['Панорамування полотна', 'Перетягування порожнього місця'],
-      ['Масштабування (зум)', 'Колесо миші / щипок двома пальцями'],
-      ['Множинне виділення', 'Shift + рамка (або утримання 2с)'],
-      ['Рух / Замок / Згортання', 'Ручка ‖, 🔒 або ▾ на блоці'],
-      ['Зміна розміру блока', 'Тягнути край/кут або задати px у ⋮'],
-      ['Markdown-швидковведення', '# Заголовок, - [ ] Завдання, --- Лінія']
+      ['Панорамування полотна', 'Перетягування порожнього місця'], ['Масштабування (зум)', 'Колесо миші / щипок двома пальцями'],
+      ['Множинне виділення', 'Shift + рамка (або утримання)'], ['Рух / Замок / Згортання', 'Ручка ‖, 🔒 або ▾ на блоці'],
+      ['Зміна розміру блока', 'Тягнути край/кут або задати px у ⋮'], ['Markdown-швидковведення', '# Заголовок, - [ ] Завдання, --- Лінія']
     ],
     toolsDesc: {
       home: 'Зберегти полотно та повернутися в меню', newBlock: 'Створити новий блок на полотні',
@@ -105,6 +103,8 @@ window.GRIMOIRE_I18N = {
     subtitle: 'made by Eisgrim · v1.0', splashSub: 'made by Eisgrim', splashVer: 'v1.0',
     driveBtn: 'Google Drive', newCanvas: '+ 新規キャンバス', untitledCanvas: '無題のキャンバス', blocksCount: 'ブロック',
     backupExport: '出力 .grimoire', backupImport: '読込 .grimoire', backupImported: 'インポート完了！',
+    savedToDownloads: '保存先: ', invalidBackup: '無効な .grimoire ファイルです。', micDenied: '音声メモにはマイク権限が必要です。',
+    driveWebOnly: 'Google Drive OAuth は HTTPS の Web PWA で動作します。APK では .grimoire をご利用ください。',
     rename: '名前変更', icon: 'アイコン', duplicate: '複製', delete: '削除', cancel: 'キャンセル', close: '閉じる', save: 'OK',
     toolNewBlock: '新規ブロック', toolShapes: 'ブロック内図形', toolTable: '表を挿入', toolConnect: '接続線',
     toolImage: '画像を挿入', toolTemplates: 'テンプレート', toolPaperclip: 'ブロックへのリンク', toolTheme: 'テーマ切替',
@@ -150,6 +150,8 @@ window.GRIMOIRE_I18N = {
     subtitle: 'made by Eisgrim · v1.0', splashSub: 'made by Eisgrim', splashVer: 'v1.0',
     driveBtn: 'Google Drive', newCanvas: '+ Nuevo lienzo', untitledCanvas: 'Lienzo sin título', blocksCount: 'bloques',
     backupExport: 'Exportar .grimoire', backupImport: 'Importar .grimoire', backupImported: '¡Copia importada!',
+    savedToDownloads: 'Guardado en: ', invalidBackup: 'Archivo .grimoire inválido.', micDenied: 'Se requiere permiso de micrófono.',
+    driveWebOnly: 'Google Drive OAuth funciona en navegador PWA (HTTPS). En APK/Windows usa .grimoire.',
     rename: 'Renombrar', icon: 'Icono', duplicate: 'Duplicar', delete: 'Eliminar', cancel: 'Cancelar', close: 'Cerrar', save: 'OK',
     toolNewBlock: 'Nuevo bloque', toolShapes: 'Formas dentro del bloque', toolTable: 'Insertar tabla', toolConnect: 'Conexiones',
     toolImage: 'Insertar imagen', toolTemplates: 'Plantillas', toolPaperclip: 'Enlazar texto a bloque', toolTheme: 'Cambiar tema',
