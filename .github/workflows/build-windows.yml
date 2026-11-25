@@ -1,22 +1,46 @@
-const { app, BrowserWindow } = require('electron');
-const path = require('path');
+name: Build Windows App
 
-function createWindow() {
-  const win = new BrowserWindow({
-    width: 1280,
-    height: 840,
-    title: 'Grimoire — Infinite Canvas',
-    icon: path.join(__dirname, 'www', 'logo.png'),
-    autoHideMenuBar: true,
-    webPreferences: {
-      contextIsolation: true,
-      nodeIntegration: false
-    }
-  });
-  win.loadFile(path.join(__dirname, 'www', 'index.html'));
-}
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
 
-app.whenReady().then(createWindow);
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit();
-});
+jobs:
+  build-win:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Download offline libraries & package Windows app
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path www/libs | Out-Null
+          Invoke-WebRequest -Uri "https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js" -OutFile "www/libs/html2canvas.min.js"
+          Invoke-WebRequest -Uri "https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js" -OutFile "www/libs/jspdf.umd.min.js"
+          if (-not (Test-Path www/logo.png)) {
+            $firstImg = Get-ChildItem -File -Include *.png,*.jpg,*.jpeg | Select-Object -First 1
+            if ($firstImg) { Copy-Item $firstImg.FullName www/logo.png }
+          }
+          New-Item -ItemType Directory -Force -Path win-stage | Out-Null
+          Copy-Item -Recurse -Force www win-stage/www
+          Copy-Item -Force electron-main.js win-stage/main.js
+          '{"name":"grimoire-win","version":"1.0.0","main":"main.js"}' | Out-File -Encoding ascii win-stage/package.json
+          python -m pip install --quiet pillow
+          python -c "import os; from PIL import Image; p='www/logo.png'; img=Image.open(p).convert('RGBA') if os.path.exists(p) else None; img and img.save('win-stage/icon.ico', format='ICO', sizes=[(256,256),(128,128),(64,64),(48,48),(32,32),(16,16)])"
+          if (Test-Path win-stage/icon.ico) {
+            npx --yes @electron/packager win-stage "Grimoire" --platform=win32 --arch=x64 --icon=win-stage/icon.ico --out=win-dist --overwrite
+          } else {
+            npx --yes @electron/packager win-stage "Grimoire" --platform=win32 --arch=x64 --out=win-dist --overwrite
+          }
+
+      - name: Upload Windows Build
+        uses: actions/upload-artifact@v4
+        with:
+          name: Grimoire-Infinite-Canvas-v1.0-Windows-x64
+          path: win-dist/Grimoire-win32-x64
