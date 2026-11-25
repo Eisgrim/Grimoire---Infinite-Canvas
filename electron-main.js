@@ -6,6 +6,7 @@ function createWindow() {
     width: 1280,
     height: 840,
     title: 'Grimoire — Infinite Canvas',
+    icon: path.join(__dirname, 'www', 'logo.png'),
     autoHideMenuBar: true,
     webPreferences: {
       contextIsolation: true,
