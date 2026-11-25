@@ -5,8 +5,36 @@ window.GrimoireFeatures = (() => {
   let activeRecorder = null;
   let recordedChunks = [];
 
-  // === 1. МАГНІТНЕ ВИРІВНЮВАННЯ (SMART GUIDES) ===
-  function computeSmartGuides(dragBlock, dragEl, allBlocks, layerEl) {
+  // === 1. НАТИВНЕ ЗБЕРЕЖЕННЯ ФАЙЛІВ (ANDROID APK + WEB + WINDOWS) ===
+  function saveDataUrlOrText(dataUrlOrText, filename, mimeType, isText, onSaved) {
+    if (window.GrimoireNative && typeof window.GrimoireNative.saveFile === 'function') {
+      let b64 = dataUrlOrText;
+      if (isText) {
+        const bytes = new TextEncoder().encode(dataUrlOrText);
+        let bin = '';
+        bytes.forEach((b) => { bin += String.fromCharCode(b); });
+        b64 = btoa(bin);
+      }
+      const res = window.GrimoireNative.saveFile(b64, filename, mimeType);
+      if (onSaved) onSaved(res);
+      return true;
+    }
+    const href = isText
+      ? URL.createObjectURL(new Blob([dataUrlOrText], { type: mimeType }))
+      : dataUrlOrText;
+    const a = document.createElement('a');
+    a.href = href;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    if (isText) setTimeout(() => URL.revokeObjectURL(href), 1500);
+    if (onSaved) onSaved(filename);
+    return true;
+  }
+
+  // === 2. МАГНІТНЕ ВИРІВНЮВАННЯ (БЕЗ САМОПРИЛИПАННЯ ДО ГРУПИ) ===
+  function computeSmartGuides(dragBlock, dragEl, allBlocks, layerEl, excludeIds) {
     if (!layerEl) return;
     layerEl.innerHTML = '';
     const SNAP = 7;
@@ -19,7 +47,7 @@ window.GrimoireFeatures = (() => {
     let guideV = null, guideH = null;
 
     allBlocks.forEach((other) => {
-      if (other.id === dragBlock.id) return;
+      if (other.id === dragBlock.id || (excludeIds && excludeIds.has(other.id))) return;
       const oEl = document.querySelector(`.g-block[data-id="${other.id}"]`);
       if (!oEl) return;
       const ow = oEl.offsetWidth;
@@ -74,29 +102,39 @@ window.GrimoireFeatures = (() => {
     if (layerEl) layerEl.innerHTML = '';
   }
 
-  // === 2. MARKDOWN-ШВИДКОВВЕДЕННЯ ===
+  // === 3. MARKDOWN-ШВИДКОВВЕДЕННЯ (ANDROID GBOARD-SAFE) ===
   function handleMarkdownShortcut(richEl) {
     const sel = window.getSelection();
     if (!sel || !sel.rangeCount) return;
     const node = sel.anchorNode;
     if (!node || node.nodeType !== 3) return;
-    const text = node.textContent;
-    if (text === '# ') {
+    const norm = node.textContent.replace(/\u00A0/g, ' ');
+
+    if (norm === '# ') {
       node.textContent = '';
       document.execCommand('formatBlock', false, 'h3');
-    } else if (text === '## ') {
+    } else if (norm === '## ') {
       node.textContent = '';
       document.execCommand('formatBlock', false, 'h4');
-    } else if (text === '- [ ] ') {
-      node.textContent = '☐ ';
-      document.execCommand('insertUnorderedList', false, null);
-    } else if (text === '---') {
+    } else if (norm === '- [ ] ') {
       node.textContent = '';
-      document.execCommand('insertHorizontalRule', false, null);
+      document.execCommand('insertUnorderedList', false, null);
+      const li = sel.anchorNode?.nodeType === 3 ? sel.anchorNode.parentElement?.closest('li') : sel.anchorNode?.closest?.('li');
+      if (li) {
+        li.textContent = '☐ ';
+        const range = document.createRange();
+        range.setStart(li.firstChild, 2);
+        range.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+    } else if (norm === '---') {
+      node.textContent = '';
+      document.execCommand('insertHTML', false, '<hr><p><br></p>');
     }
   }
 
-  // === 3. ЗВОРОТНІ ПОСИЛАННЯ (BACKLINKS) ===
+  // === 4. ЗВОРОТНІ ПОСИЛАННЯ (BACKLINKS) ===
   function getBacklinksForBlock(canvas, targetId) {
     const map = new Map();
     (canvas.blocks || []).forEach((b) => {
@@ -114,8 +152,8 @@ window.GrimoireFeatures = (() => {
     return Array.from(map.entries()).map(([id, title]) => ({ id, title }));
   }
 
-  // === 4. ГОЛОСОВІ НОТАТКИ ===
-  async function toggleVoiceRecord(btn, getBlock, onAdded) {
+  // === 5. ГОЛОСОВІ НОТАТКИ ===
+  async function toggleVoiceRecord(btn, getBlock, onAdded, onDenied) {
     if (activeRecorder && activeRecorder.state === 'recording') {
       activeRecorder.stop();
       btn.classList.remove('recording');
@@ -142,7 +180,7 @@ window.GrimoireFeatures = (() => {
       activeRecorder.start();
     } catch {
       btn.classList.remove('recording');
-      alert('Microphone permission is required for voice notes.');
+      if (onDenied) onDenied();
     }
   }
 
@@ -153,20 +191,21 @@ window.GrimoireFeatures = (() => {
       <audio controls src="${aud.src}"></audio>
       <button class="icon-mini-btn" title="Delete"><svg ${SVG_ATTR} width="15" height="15"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg></button>
     `;
-    card.querySelector('button').onclick = () => {
+    card.querySelector('button').onclick = (e) => {
+      e.stopPropagation();
       b.audios = (b.audios || []).filter((x) => x.id !== aud.id);
       onRemove(b, blockEl);
     };
     return card;
   }
 
-  // === 5. СКЕТЧ / ПЕРО ВСЕРЕДИНІ БЛОКА ===
+  // === 6. СКЕТЧ / ПЕРО (ПРОЗОРИЙ ФОН + СПРАВЖНЯ ГУМКА) ===
   function createSketchElement(b, sk, blockEl, t, onChange, onDelete) {
     const wrap = document.createElement('div');
     wrap.className = 'g-sketch-wrap';
     wrap.innerHTML = `
       <div class="g-sketch-tools">
-        <input type="color" class="rt-color" value="#111827" title="Pen color">
+        <input type="color" class="rt-color" value="#4f46e5" title="Pen color">
         <input type="range" min="1" max="14" value="3" style="width:64px">
         <button class="ui-btn small" data-act="erase">${t('sketchEraser')}</button>
         <button class="ui-btn small" data-act="clear">${t('sketchClear')}</button>
@@ -190,13 +229,12 @@ window.GrimoireFeatures = (() => {
     const getPt = (e) => {
       const r = canvas.getBoundingClientRect();
       return {
-        x: ((e.clientX - r.left) / r.width) * canvas.width,
-        y: ((e.clientY - r.top) / r.height) * canvas.height
+        x: ((e.clientX - r.left) / (r.width || 1)) * canvas.width,
+        y: ((e.clientY - r.top) / (r.height || 1)) * canvas.height
       };
     };
 
     canvas.addEventListener('pointerdown', (e) => {
-      e.stopPropagation();
       drawing = true;
       canvas.setPointerCapture(e.pointerId);
       const pt = getPt(e);
@@ -208,14 +246,16 @@ window.GrimoireFeatures = (() => {
       const pt = getPt(e);
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-      ctx.strokeStyle = erasing ? '#ffffff' : colorInp.value;
-      ctx.lineWidth = erasing ? Number(sizeInp.value) * 3 : Number(sizeInp.value);
+      ctx.globalCompositeOperation = erasing ? 'destination-out' : 'source-over';
+      ctx.strokeStyle = colorInp.value;
+      ctx.lineWidth = erasing ? Number(sizeInp.value) * 3.5 : Number(sizeInp.value);
       ctx.lineTo(pt.x, pt.y);
       ctx.stroke();
     });
     const endStroke = () => {
       if (!drawing) return;
       drawing = false;
+      ctx.globalCompositeOperation = 'source-over';
       sk.dataUrl = canvas.toDataURL('image/png');
       onChange(b, blockEl);
     };
@@ -238,18 +278,14 @@ window.GrimoireFeatures = (() => {
     return wrap;
   }
 
-  // === 6. БЕКАП ФАЙЛОМ (.grimoire) ===
-  function exportBackup(state) {
+  // === 7. БЕКАП ФАЙЛОМ (.grimoire) ===
+  function exportBackup(state, onSaved) {
     const payload = JSON.stringify({ app: 'Grimoire', version: 1, exportedAt: Date.now(), state });
-    const blob = new Blob([payload], { type: 'application/json' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `grimoire-backup-${new Date().toISOString().slice(0, 10)}.grimoire`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    const filename = `grimoire-backup-${new Date().toISOString().slice(0, 10)}.grimoire`;
+    saveDataUrlOrText(payload, filename, 'application/json', true, onSaved);
   }
 
-  function importBackupFile(file, state, onDone) {
+  function importBackupFile(file, state, onDone, onError) {
     const r = new FileReader();
     r.onload = () => {
       try {
@@ -269,13 +305,13 @@ window.GrimoireFeatures = (() => {
         }
         onDone();
       } catch {
-        alert('Invalid .grimoire backup file.');
+        if (onError) onError();
       }
     };
     r.readAsText(file);
   }
 
-  // === 7. ANDROID SHARE RECEIVER ===
+  // === 8. ANDROID SHARE ===
   function consumeAndroidShare() {
     try {
       if (window.GrimoireNative && typeof window.GrimoireNative.consumeShare === 'function') {
@@ -287,6 +323,7 @@ window.GrimoireFeatures = (() => {
   }
 
   return {
+    saveDataUrlOrText,
     computeSmartGuides,
     clearSmartGuides,
     handleMarkdownShortcut,
