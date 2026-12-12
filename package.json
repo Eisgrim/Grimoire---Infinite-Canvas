@@ -3,11 +3,16 @@
   "version": "1.0.0",
   "description": "Grimoire — Infinite Canvas (made by Eisgrim)",
   "scripts": {
+    "dev": "node server.js",
+    "start": "node server.js",
+    "build": "node --check server.js",
+    "lint": "node --check server.js && node --check www/app.js && node --check www/features.js && node --check www/i18n.js",
     "cap:sync": "npx cap sync android"
   },
   "dependencies": {
     "@capacitor/android": "^6.1.0",
-    "@capacitor/core": "^6.1.0"
+    "@capacitor/core": "^6.1.0",
+    "express": "^5.3.0"
   },
   "devDependencies": {
     "@capacitor/cli": "^6.1.0"
