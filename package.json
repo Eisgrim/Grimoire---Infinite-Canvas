@@ -1,6 +1,6 @@
 {
   "name": "grimoire-infinite-canvas",
-  "version": "1.0.0",
+  "version": "2.6.0",
   "description": "Grimoire — Infinite Canvas (made by Eisgrim)",
   "scripts": {
     "dev": "node server.js",

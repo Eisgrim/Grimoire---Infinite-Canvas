@@ -18,7 +18,7 @@
       <div class="splash-logo-wrap" id="splash-logo-wrap"></div>
       <h1 class="splash-title">Grimoire — Infinite Canvas</h1>
       <p class="splash-sub" id="splash-sub">made by Eisgrim</p>
-      <span class="splash-ver" id="splash-ver">v1.0</span>
+      <span class="splash-ver" id="splash-ver">v2.6</span>
     </div>
   </div>
 
@@ -29,7 +29,7 @@
         <span class="brand-logo" id="menu-brand-logo"></span>
         <div>
           <h2>Grimoire — Infinite Canvas</h2>
-          <small id="menu-subtitle">made by Eisgrim · v1.0</small>
+          <small id="menu-subtitle">made by Eisgrim · v2.6</small>
         </div>
       </div>
 
@@ -63,15 +63,15 @@
     <header id="main-toolbar" class="main-toolbar">
       <button class="tb-btn tb-logo" id="tb-home" title="Menu"></button>
 
-      <button class="tb-btn" id="tb-new-block" data-i18n-title="toolNewBlock">
+      <button class="tb-btn" id="tb-hand" data-i18n-title="toolHand">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-          <rect x="3" y="3" width="18" height="18" rx="3"/><path d="M12 8v8M8 12h8"/>
+          <path d="M18 11V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v0"/><path d="M14 10V4a2 2 0 0 0-2-2 2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/>
         </svg>
       </button>
 
-      <button class="tb-btn" id="tb-shapes" data-i18n-title="toolShapes">
+      <button class="tb-btn" id="tb-new-block" data-i18n-title="toolNewBlock">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-          <rect x="3" y="10" width="10" height="10" rx="2"/><circle cx="15.5" cy="8.5" r="5"/>
+          <rect x="3" y="3" width="18" height="18" rx="3"/><path d="M12 8v8M8 12h8"/>
         </svg>
       </button>
 
@@ -152,7 +152,13 @@
       <button class="rt-btn" data-cmd="italic"><i>I</i></button>
       <button class="rt-btn" data-cmd="underline"><u>U</u></button>
       <button class="rt-btn" data-cmd="strikeThrough"><s>S</s></button>
-      <input type="color" id="rt-color" class="rt-color" value="#111827" title="Text color" />
+      <button class="rt-btn rt-color-btn" id="rt-color-btn" data-i18n-title="textColor" type="button">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M5.5 16.5L12 3.5l6.5 13"/>
+          <path d="M7.8 12.5h8.4"/>
+          <line id="rt-color-bar" x1="4" y1="20.5" x2="20" y2="20.5" stroke="#4f46e5" stroke-width="3" stroke-linecap="round"/>
+        </svg>
+      </button>
       <button class="rt-btn" data-cmd="justifyLeft">≡</button>
       <button class="rt-btn" data-cmd="justifyCenter">≣</button>
       <button class="rt-btn" data-cmd="insertUnorderedList">•</button>
@@ -168,18 +174,9 @@
       </button>
     </div>
 
-    <div id="shapes-popover" class="floating-panel canvas-dropdown hidden">
-      <button class="pop-item" data-shape="rect" data-i18n="shapeRect">Rectangle</button>
-      <button class="pop-item" data-shape="ellipse" data-i18n="shapeEllipse">Circle / Oval</button>
-      <button class="pop-item" data-shape="line" data-i18n="shapeLine">Line</button>
-      <button class="pop-item" data-shape="arrow" data-i18n="shapeArrow">Arrow</button>
-    </div>
-
     <div id="templates-popover" class="floating-panel canvas-dropdown hidden">
-      <button class="pop-item" data-tpl="note" data-i18n="tplNote">Empty Note</button>
-      <button class="pop-item" data-tpl="checklist" data-i18n="tplChecklist">Checklist</button>
-      <button class="pop-item" data-tpl="twoCol" data-i18n="tplCard">Structured Card</button>
-      <button class="pop-item" data-tpl="section" data-i18n="tplSection">Section / Container</button>
+      <button class="pop-item" data-tpl="note" data-i18n="tplNote">Block</button>
+      <button class="pop-item" data-tpl="container" data-i18n="tplGroup">Container</button>
       <div id="custom-templates-list"></div>
     </div>
 
@@ -209,18 +206,18 @@
 
     <div id="block-settings-popover" class="floating-panel block-popover hidden"></div>
     <div id="image-settings-popover" class="floating-panel block-popover hidden"></div>
-    <div id="shape-settings-popover" class="floating-panel block-popover hidden"></div>
     <div id="table-settings-popover" class="floating-panel block-popover hidden"></div>
     <div id="conn-settings-popover" class="floating-panel block-popover hidden"></div>
     <div id="export-popover" class="floating-panel block-popover hidden"></div>
     <div id="paperclip-popover" class="floating-panel block-popover hidden"></div>
+    <div id="rt-color-popover" class="floating-panel block-popover rt-color-popover hidden"></div>
   </section>
 
   <div id="app-dialog" class="app-dialog hidden">
     <div class="dialog-card" id="dialog-card"></div>
   </div>
 
-  <input type="file" id="hidden-image-input" accept="image/jpeg,image/png,image/jpg" class="hidden" />
+  <input type="file" id="hidden-image-input" accept="image/jpeg,image/png,image/jpg,image/webp,image/gif" class="hidden" />
   <input type="file" id="hidden-icon-input" accept="image/jpeg,image/png,image/jpg,image/webp" class="hidden" />
   <input type="file" id="hidden-backup-input" accept=".grimoire,.json,application/json" class="hidden" />
 
