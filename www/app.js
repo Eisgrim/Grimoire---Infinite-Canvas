@@ -70,7 +70,17 @@
           tx.objectStore('state').put(val, key);
           tx.oncomplete = res; tx.onerror = () => rej(tx.error);
         });
-      } catch { localStorage.setItem('grimoire_' + key, JSON.stringify(val)); }
+      } catch {
+        try {
+          localStorage.setItem('grimoire_' + key, JSON.stringify(val));
+        } catch {
+          const now = Date.now();
+          if (now - lastStorageWarnAt > 8000) {
+            lastStorageWarnAt = now;
+            showToast(t('storageFullWarn'));
+          }
+        }
+      }
     }
   };
 
@@ -78,12 +88,12 @@
   let activeCanvasId = null, selectedBlockId = null, multiSelectedIds = new Set();
   let handMode = false, connectMode = false, connectSource = null;
   let savedSelectionRange = null, activeRichBlockId = null, lastRichColor = '#4f46e5', logoTransparentDataUrl = null;
-  let undoStack = [], redoStack = [], saveTimer = null, undoInputTimer = null, driveToken = null, cameraAnimRaf = null;
+  let undoStack = [], redoStack = [], saveTimer = null, undoInputTimer = null, driveToken = null, cameraAnimRaf = null, lastStorageWarnAt = 0;
   const mediaVault = new Map();
   const newlySpawnedBlockIds = new Set();
   const lastBlockDims = new Map();
   const pendingResizedIds = new Set();
-  let isResolvingLayout = false, resizeObsRaf = null, blockResizeObserver = null;
+  let isResolvingLayout = false, resizeObsRaf = null, connRenderRaf = null, blockResizeObserver = null;
 
   const $ = (s, p = document) => p.querySelector(s);
   const $$ = (s, p = document) => Array.from(p.querySelectorAll(s));
@@ -147,12 +157,13 @@
   function createStarterBlocks() {
     return [{ key: 'welcome', x: 40, y: 84, w: 340 }, { key: 'desc', x: 410, y: 84, w: 400 }, { key: 'hotkeys', x: 40, y: 340, w: 350 }, { key: 'tools', x: 420, y: 340, w: 430 }].map((s) => {
       const c = buildStarterContent(s.key);
-      return { id: uid(), starterKey: s.key, edited: false, locked: false, collapsed: false, isSection: false, isGroup: false, groupLayout: 'free', parentGroupId: null, zIndex: 10, x: s.x, y: s.y, width: s.w, height: 'auto', title: c.title, html: c.html, tables: c.table ? [{ id: uid(), ...c.table }] : [], images: [], audios: [], sketches: [], bgColor: '', textColor: '', borderColor: '', borderWidth: 2, updatedAt: nowStr() };
+      return { id: uid(), starterKey: s.key, edited: false, locked: false, collapsed: false, isSection: false, isGroup: false, groupLayout: 'free', parentGroupId: null, zIndex: 10, x: s.x, y: s.y, width: s.w, height: 'auto', manualWidth: false, manualHeight: false, title: c.title, html: c.html, tables: c.table ? [{ id: uid(), ...c.table }] : [], images: [], audios: [], sketches: [], bgColor: '', textColor: '', borderColor: '', borderWidth: 2, updatedAt: nowStr() };
     });
   }
 
   function reflowUntouchedStarterBlocks(c) {
     if (!c) return false;
+    if (c.blocks.some((b) => b.starterKey && (b.edited || b._userMoved))) return false;
     const byKey = new Map();
     c.blocks.forEach((b) => {
       if (b.starterKey && !b.edited && !b._userMoved && !b.locked && !b.collapsed && !b.parentGroupId) {
@@ -228,12 +239,39 @@
     saveTimer = setTimeout(() => idb.set('app_state', state), 250);
   }
 
-  // === ЕКОНОМНИЙ UNDO / REDO (ДЕДУПЛІКАЦІЯ МЕДІА) ===
+  // === ЕКОНОМНИЙ UNDO / REDO (ДЕДУПЛІКАЦІЯ МЕДІА З REF-COUNT GC) ===
+  function quickStrHash(str) {
+    let h = 2166136261;
+    const step = Math.max(1, Math.floor(str.length / 256));
+    for (let i = 0; i < str.length; i += step) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return (h >>> 0).toString(36);
+  }
+
+  function collectRefsFromSnapshotStr(str, keepSet) {
+    if (typeof str !== 'string') return;
+    const re = /"__grimoireRef"\s*:\s*"([^"]+)"/g;
+    let m;
+    while ((m = re.exec(str))) keepSet.add(m[1]);
+  }
+
+  function pruneMediaVault() {
+    if (mediaVault.size <= 150) return;
+    const keep = new Set();
+    undoStack.forEach((s) => collectRefsFromSnapshotStr(s, keep));
+    redoStack.forEach((s) => collectRefsFromSnapshotStr(s, keep));
+    for (const key of mediaVault.keys()) {
+      if (!keep.has(key)) mediaVault.delete(key);
+    }
+  }
+
   function captureSnapshot(c) {
-    if (mediaVault.size > 200) mediaVault.clear();
+    pruneMediaVault();
     return JSON.stringify({ blocks: c.blocks, connections: c.connections }, (k, v) => {
       if (typeof v === 'string' && v.startsWith('data:') && v.length > 1024) {
-        const ref = 'ref_' + v.length + '_' + v.slice(-24);
+        const ref = 'ref_' + v.length + '_' + quickStrHash(v) + '_' + v.slice(-12);
         mediaVault.set(ref, v);
         return { __grimoireRef: ref };
       }
@@ -348,15 +386,15 @@
     const rawW = cs ? parseFloat(cs.width) : NaN;
     const rawH = cs ? parseFloat(cs.height) : NaN;
     let w = Number.isFinite(rawW) && rawW > 0
-      ? Math.ceil(rawW)
-      : (dom ? Math.ceil(dom.offsetWidth) : (b.width === 'auto' ? 300 : Number(b.width) || 300));
+      ? Math.round(rawW)
+      : (dom ? Math.round(dom.offsetWidth) : (b.width === 'auto' ? 300 : Number(b.width) || 300));
     let h;
     if (b.collapsed) {
-      h = Math.max(90, Math.ceil(b._lastExpandedH || (b.height === 'auto' ? 160 : Number(b.height) || 160)));
+      h = Math.max(90, Math.round(b._lastExpandedH || (b.height === 'auto' ? 160 : Number(b.height) || 160)));
     } else {
       h = Number.isFinite(rawH) && rawH > 0
-        ? Math.ceil(rawH)
-        : (dom ? Math.ceil(dom.offsetHeight) : (b.height === 'auto' ? 160 : Number(b.height) || 160));
+        ? Math.round(rawH)
+        : (dom ? Math.round(dom.offsetHeight) : (b.height === 'auto' ? 160 : Number(b.height) || 160));
     }
     if (b.isGroup && !b.collapsed && c) {
       const visCh = getDirectGroupChildren(c, b.id).filter((ch) => !isBlockHiddenByCollapsedGroup(c, ch));
@@ -367,7 +405,7 @@
         h = Math.max(h, Math.ceil(reqH));
       }
     }
-    return { w: Math.max(160, Math.ceil(w)), h: Math.max(90, Math.ceil(h)) };
+    return { w: Math.max(160, Math.round(w)), h: Math.max(90, Math.round(h)) };
   }
 
   function getBlockWorldDims(b) {
@@ -384,8 +422,109 @@
     return { w, h };
   }
 
+  function getStationaryMaxDims(c, b, refW, refH, excludeIds = null, gap = MIN_BLOCK_GAP) {
+    if (!c || !b) return { maxW: 2400, maxH: 2400, rawMaxW: 2400, rawMaxH: 2400, minX: -Infinity, minY: -Infinity };
+    const excl = excludeIds || new Set([b.id, ...(b.isGroup ? Array.from(getGroupDescendants(c, b.id)) : [])]);
+    const obstacles = getSameScopeObstacles(c, b.parentGroupId || null, excl);
+    let maxW = 2400, maxH = 2400, minX = -Infinity, minY = -Infinity;
+    const bx = Math.round(b.x), by = Math.round(b.y);
+    const w = Math.max(160, Math.round(refW));
+    const h = Math.max(b.collapsed ? 32 : 90, Math.round(refH));
+
+    obstacles.forEach((o) => {
+      const yOverlap = by < o.y + o.h + gap && by + h + gap > o.y;
+      if (yOverlap) {
+        if (o.x >= bx + w - 2 || (o.x > bx && bx + w + gap > o.x)) {
+          maxW = Math.min(maxW, Math.round(o.x - gap - bx));
+        }
+        if (o.x + o.w <= bx + 2) {
+          minX = Math.max(minX, Math.round(o.x + o.w + gap));
+        }
+      }
+      const xOverlap = bx < o.x + o.w + gap && bx + w + gap > o.x;
+      if (xOverlap) {
+        if (o.y >= by + h - 2 || (o.y > by && by + h + gap > o.y)) {
+          maxH = Math.min(maxH, Math.round(o.y - gap - by));
+        }
+        if (o.y + o.h <= by + 2) {
+          minY = Math.max(minY, Math.round(o.y + o.h + gap));
+        }
+      }
+    });
+
+    if (b.parentGroupId) {
+      const p = c.blocks.find((x) => x.id === b.parentGroupId);
+      if (p && (p.groupLayout || 'free') === 'free' && !p.collapsed) {
+        const pd = getBlockWorldDims(p);
+        const pExcl = new Set([...excl, p.id, ...getGroupDescendants(c, p.id)]);
+        const pBounds = getStationaryMaxDims(c, p, pd.w, pd.h, pExcl, gap);
+        if (Number.isFinite(pBounds.rawMaxW)) maxW = Math.min(maxW, Math.round(p.x + pBounds.rawMaxW - 16 - bx));
+        if (Number.isFinite(pBounds.rawMaxH)) maxH = Math.min(maxH, Math.round(p.y + pBounds.rawMaxH - 34 - by));
+        if (Number.isFinite(pBounds.minX)) minX = Math.max(minX, Math.round(pBounds.minX + 16));
+        if (Number.isFinite(pBounds.minY)) minY = Math.max(minY, Math.round(pBounds.minY + 50));
+      }
+    }
+
+    return {
+      maxW: Math.max(160, maxW),
+      maxH: Math.max(b.collapsed ? 32 : 90, maxH),
+      rawMaxW: maxW,
+      rawMaxH: maxH,
+      minX,
+      minY
+    };
+  }
+
+  function clampBlockAutoBounds(c, b, dom, refW = null, refH = null) {
+    if (!c || !b || !dom) return;
+    if (b.collapsed) {
+      dom.style.maxHeight = '';
+      dom.classList.remove('clamped-h');
+      if (b.width === 'auto') {
+        const wd = getBlockWorldDims(b);
+        const bw = getStationaryMaxDims(c, b, refW || wd.w, refH || dom.offsetHeight || 46);
+        dom.style.maxWidth = Math.max(160, Math.min(560, bw.maxW)) + 'px';
+      }
+      return;
+    }
+    const visCh = (b.isGroup && (b.groupLayout || 'free') === 'free')
+      ? getDirectGroupChildren(c, b.id).filter((ch) => !isBlockHiddenByCollapsedGroup(c, ch))
+      : [];
+    const reqW = visCh.length ? Math.max(...visCh.map((ch) => ch.x + getBlockWorldDims(ch).w + 16)) - b.x : 0;
+    const curDims = getBlockWorldDims(b);
+    const useW = refW || curDims.w;
+    const useH = refH || curDims.h;
+
+    if (b.width === 'auto') {
+      const boundsW = getStationaryMaxDims(c, b, useW, useH);
+      const baseMaxW = visCh.length ? Math.max(560, Math.ceil(reqW)) : 560;
+      const effMaxW = Math.max(Math.max(160, Math.ceil(reqW)), Math.min(baseMaxW, boundsW.maxW));
+      dom.style.maxWidth = effMaxW + 'px';
+    }
+
+    if (b.height === 'auto') {
+      dom.style.maxHeight = '';
+      dom.classList.remove('clamped-h');
+      const afterW = Math.max(160, Math.ceil(parseFloat(getComputedStyle(dom).width) || dom.offsetWidth || useW));
+      const natH = Math.ceil(parseFloat(getComputedStyle(dom).height) || dom.offsetHeight || 90);
+      const boundsH = getStationaryMaxDims(c, b, afterW, Math.max(90, Math.min(useH, natH)));
+      if (Number.isFinite(boundsH.maxH) && natH > boundsH.maxH) {
+        const capH = Math.max(90, boundsH.maxH);
+        if (dom.style.minHeight && parseFloat(dom.style.minHeight) > capH) {
+          dom.style.minHeight = capH + 'px';
+        }
+        dom.style.maxHeight = capH + 'px';
+        dom.classList.add('clamped-h');
+      }
+    } else {
+      dom.style.maxHeight = '';
+      dom.classList.remove('clamped-h');
+    }
+  }
+
   function applyBlockSizeStyles(c, b, dom) {
     if (!dom || !b) return;
+    const prevDims = getBlockWorldDims(b);
     const isFixedH = b.height !== 'auto' && !b.collapsed;
     dom.classList.toggle('fixed-h', isFixedH);
     const visCh = (b.isGroup && !b.collapsed && (b.groupLayout || 'free') === 'free' && c)
@@ -393,10 +532,15 @@
       : [];
     const reqW = visCh.length ? Math.max(...visCh.map((ch) => ch.x + getBlockWorldDims(ch).w + 16)) - b.x : 0;
     const reqH = visCh.length ? Math.max(...visCh.map((ch) => ch.y + getBlockWorldDims(ch).h + 34)) - b.y : 0;
+    const baseMinH = (!b.collapsed && b.height === 'auto' && Number(b.minAutoHeight) > 90)
+      ? Math.round(Number(b.minAutoHeight))
+      : 0;
 
     dom.style.width = b.width === 'auto' ? 'max-content' : b.width + 'px';
     dom.style.height = b.collapsed ? 'auto' : (b.height === 'auto' ? 'auto' : b.height + 'px');
     dom.style.maxWidth = b.width === 'auto' ? (visCh.length ? Math.max(560, Math.ceil(reqW)) + 'px' : '560px') : 'none';
+    dom.style.maxHeight = '';
+    dom.classList.remove('clamped-h');
     dom.style.minWidth = '';
     dom.style.minHeight = '';
     if (visCh.length) {
@@ -407,12 +551,17 @@
         dom.style.width = b.width + 'px';
       }
       if (b.height === 'auto') {
-        dom.style.minHeight = Math.max(90, Math.ceil(reqH)) + 'px';
+        dom.style.minHeight = Math.max(90, Math.ceil(reqH), baseMinH) + 'px';
       } else if (Number(b.height) < reqH) {
         b.height = Math.ceil(reqH);
         dom.style.height = b.height + 'px';
         dom.classList.add('fixed-h');
       }
+    } else if (baseMinH > 90) {
+      dom.style.minHeight = baseMinH + 'px';
+    }
+    if (c && (!b.isGroup || (b.groupLayout || 'free') === 'free')) {
+      clampBlockAutoBounds(c, b, dom, prevDims.w, prevDims.h);
     }
   }
 
@@ -601,6 +750,38 @@
         }
       }
     });
+    if (b.parentGroupId) {
+      const p = c.blocks.find((x0) => x0.id === b.parentGroupId);
+      if (p && (p.groupLayout || 'free') === 'free' && !p.collapsed) {
+        const pd = getBlockWorldDims(p);
+        const pExcl = new Set([...(excludeIds || []), p.id, ...getGroupDescendants(c, p.id)]);
+        const pBounds = getStationaryMaxDims(c, p, pd.w, pd.h, pExcl, gap);
+        if (dir.includes('e') && Number.isFinite(pBounds.rawMaxW)) {
+          const maxRight = Math.round(p.x + pBounds.rawMaxW - 16);
+          if (x + w > maxRight) w = Math.max(160, maxRight - x);
+        }
+        if (dir.includes('w') && Number.isFinite(pBounds.minX)) {
+          const minLeft = Math.round(pBounds.minX + 16);
+          if (x < minLeft) {
+            const right = x + w;
+            x = Math.min(right - 160, minLeft);
+            w = right - x;
+          }
+        }
+        if (dir.includes('s') && Number.isFinite(pBounds.rawMaxH)) {
+          const maxBottom = Math.round(p.y + pBounds.rawMaxH - 34);
+          if (y + h > maxBottom) h = Math.max(90, maxBottom - y);
+        }
+        if (dir.includes('n') && Number.isFinite(pBounds.minY)) {
+          const minTop = Math.round(pBounds.minY + 50);
+          if (y < minTop) {
+            const bottom = y + h;
+            y = Math.min(bottom - 90, minTop);
+            h = bottom - y;
+          }
+        }
+      }
+    }
     return { x: Math.round(x), y: Math.round(y), w: Math.max(160, Math.round(w)), h: Math.max(90, Math.round(h)) };
   }
 
@@ -816,13 +997,15 @@
         maxW = Math.max(maxW, w);
       });
       const minNeedW = Math.max(160, Math.ceil(maxW + padX * 2));
+      const minAutoW = (!grp.manualWidth && Number(grp.minAutoWidth) > 160) ? Math.round(Number(grp.minAutoWidth)) : 280;
       const targetW = (grp.manualWidth && grp.width !== 'auto')
         ? Math.max(minNeedW, Math.round(Number(grp.width) || minNeedW))
-        : Math.max(280, minNeedW);
+        : Math.max(minAutoW, minNeedW);
       const minNeedH = Math.max(90, Math.ceil(curY - gap + padBottom - grp.y));
+      const minAutoH = (!grp.manualHeight && Number(grp.minAutoHeight) > 90) ? Math.round(Number(grp.minAutoHeight)) : 160;
       const targetH = (grp.manualHeight && grp.height !== 'auto')
         ? Math.max(minNeedH, Math.round(Number(grp.height) || minNeedH))
-        : Math.max(160, minNeedH);
+        : Math.max(minAutoH, minNeedH);
       if (grp.width !== targetW || grp.height !== targetH) {
         grp.width = targetW; grp.height = targetH;
         if (grpDom) { grpDom.style.width = targetW + 'px'; grpDom.style.height = targetH + 'px'; grpDom.classList.add('fixed-h'); }
@@ -849,13 +1032,15 @@
         maxRight = Math.max(maxRight, curX - gap);
       });
       const minNeedW = Math.max(160, Math.ceil(maxRight + padX - grp.x));
+      const minAutoW = (!grp.manualWidth && Number(grp.minAutoWidth) > 160) ? Math.round(Number(grp.minAutoWidth)) : 320;
       const targetW = (grp.manualWidth && grp.width !== 'auto')
         ? Math.max(minNeedW, Math.round(Number(grp.width) || minNeedW))
-        : Math.max(320, minNeedW);
+        : Math.max(minAutoW, minNeedW);
       const minNeedH = Math.max(90, Math.ceil(curY + rowH + padBottom - grp.y));
+      const minAutoH = (!grp.manualHeight && Number(grp.minAutoHeight) > 90) ? Math.round(Number(grp.minAutoHeight)) : 160;
       const targetH = (grp.manualHeight && grp.height !== 'auto')
         ? Math.max(minNeedH, Math.round(Number(grp.height) || minNeedH))
-        : Math.max(160, minNeedH);
+        : Math.max(minAutoH, minNeedH);
       if (grp.width !== targetW || grp.height !== targetH) {
         grp.width = targetW; grp.height = targetH;
         if (grpDom) { grpDom.style.width = targetW + 'px'; grpDom.style.height = targetH + 'px'; grpDom.classList.add('fixed-h'); }
@@ -1157,8 +1342,9 @@
   function renderCanvasIconHTML(icon) {
     if (!icon) return `<div class="canvas-icon-circle" style="background:#4f46e5;color:#fff">G</div>`;
     if (icon.type === 'image' && icon.value && F().isSafeImageSrc(icon.value)) return `<div class="canvas-icon-circle"><img src="${escHtml(icon.value)}" alt=""></div>`;
-    if (icon.type === 'color') return `<div class="canvas-icon-circle" style="background:${escHtml(icon.bg || '#4f46e5')}"></div>`;
-    return `<div class="canvas-icon-circle" style="background:${escHtml(icon.bg || '#4f46e5')};color:#fff">${escHtml((icon.value || 'G').slice(0, 2))}</div>`;
+    const safeBg = F().sanitizeColor(icon.bg, '#4f46e5');
+    if (icon.type === 'color') return `<div class="canvas-icon-circle" style="background:${escHtml(safeBg)}"></div>`;
+    return `<div class="canvas-icon-circle" style="background:${escHtml(safeBg)};color:#fff">${escHtml((icon.value || 'G').slice(0, 2))}</div>`;
   }
 
   function renderCanvasList() {
@@ -1174,7 +1360,7 @@
         const act = btn.dataset.act;
         if (act === 'rename') openRenameDialog(c);
         else if (act === 'icon') openIconDialog(c);
-        else if (act === 'dup') { const copy = JSON.parse(JSON.stringify(c)); copy.id = uid(); copy.name += ' (Copy)'; copy.updatedAt = Date.now(); state.canvases.unshift(copy); persistState(); renderCanvasList(); }
+        else if (act === 'dup') { const copy = JSON.parse(JSON.stringify(c)); copy.id = uid(); copy.name += t('copySuffix'); copy.updatedAt = Date.now(); state.canvases.unshift(copy); persistState(); renderCanvasList(); }
         else if (act === 'del') openDeleteCanvasDialog(c);
       };
       wrap.appendChild(card);
@@ -1483,27 +1669,28 @@
           lastBlockDims.set(id, { w: curW, h: curH });
           if (!prev) return;
           if (curW <= prev.w + 2 && curH <= prev.h + 2) return;
-          if (blk.parentGroupId) {
-            const p = c.blocks.find((x) => x.id === blk.parentGroupId);
-            if (p) {
-              if (p.groupLayout === 'column' || p.groupLayout === 'grid') {
-                if (!reflowedParents.has(p.id)) {
-                  reflowedParents.add(p.id);
-                  if (applyContainerAutoLayout(c, p, true)) layoutChanged = true;
-                }
-              } else if (fitGroupBoundsToBlock(p, blk, c)) {
-                layoutChanged = true;
-              }
-              if (ensureContainerHierarchyFree(c, p, true)) layoutChanged = true;
-            }
-          }
           if (blk.isGroup) {
-            if (ensureContainerHierarchyFree(c, blk, true)) layoutChanged = true;
-          } else if (resolveCollisions(c, [blk.id], 16, { preferAxis: 'y' })) {
+            if (blk.groupLayout === 'column' || blk.groupLayout === 'grid') {
+              if (ensureContainerHierarchyFree(c, blk, true)) layoutChanged = true;
+            } else {
+              clampBlockAutoBounds(c, blk, dom, prev.w, prev.h);
+            }
+          } else {
+            clampBlockAutoBounds(c, blk, dom, prev.w, prev.h);
             layoutChanged = true;
             if (blk.parentGroupId) {
               const p = c.blocks.find((x) => x.id === blk.parentGroupId);
-              if (p && ensureContainerHierarchyFree(c, p, true)) layoutChanged = true;
+              if (p) {
+                if (p.groupLayout === 'column' || p.groupLayout === 'grid') {
+                  if (!reflowedParents.has(p.id)) {
+                    reflowedParents.add(p.id);
+                    if (applyContainerAutoLayout(c, p, true)) layoutChanged = true;
+                  }
+                  if (ensureContainerHierarchyFree(c, p, true)) layoutChanged = true;
+                } else if (fitGroupBoundsToBlock(p, blk, c)) {
+                  layoutChanged = true;
+                }
+              }
             }
           }
         });
@@ -1566,6 +1753,13 @@
         if (dom) applyBlockSizeStyles(c, grp, dom);
       });
 
+      // Clamp auto-sized normal blocks to available stationary space without shifting neighbors
+      visibleBlocks.forEach((b) => {
+        if (b.isGroup) return;
+        const dom = $(`.g-block[data-id="${b.id}"]`);
+        if (dom) clampBlockAutoBounds(c, b, dom);
+      });
+
       const obs = ensureBlockResizeObserver();
       visibleBlocks.forEach((b) => {
         const dom = $(`.g-block[data-id="${b.id}"]`);
@@ -1602,6 +1796,53 @@
     return false;
   }
 
+  function updateBlockVisualStyles(b, el) {
+    if (!b || !el) return;
+    const safeBg = F().sanitizeColor(b.bgColor, '');
+    const safeText = F().sanitizeColor(b.textColor, '');
+    const safeBorder = F().sanitizeColor(b.borderColor, '');
+    const safeHighlight = F().sanitizeColor(b.highlightColor, '');
+
+    if (safeBg) {
+      if (b.isGroup && /^#[0-9a-f]{6}$/i.test(safeBg)) {
+        const hex = safeBg.slice(1);
+        const r = parseInt(hex.slice(0, 2), 16), g = parseInt(hex.slice(2, 4), 16), bl = parseInt(hex.slice(4, 6), 16);
+        el.style.background = `rgba(${r}, ${g}, ${bl}, 0.80)`;
+      } else {
+        el.style.background = safeBg;
+      }
+    } else {
+      el.style.background = '';
+    }
+    el.style.color = safeText;
+    const hdrEl = $('.g-block-header', el);
+    if (hdrEl) hdrEl.style.color = safeText;
+    const tsEl = $('.g-block-timestamp', el);
+    if (tsEl) tsEl.style.color = safeText;
+
+    if (b.isGroup) {
+      const hlCol = safeHighlight || safeBorder;
+      if (hlCol && /^#[0-9a-f]{6}$/i.test(hlCol)) {
+        const hex = hlCol.slice(1);
+        const r = parseInt(hex.slice(0, 2), 16), g = parseInt(hex.slice(2, 4), 16), bl = parseInt(hex.slice(4, 6), 16);
+        el.style.setProperty('--grp-r', String(r));
+        el.style.setProperty('--grp-g', String(g));
+        el.style.setProperty('--grp-b', String(bl));
+        const lum = (0.299 * r + 0.587 * g + 0.114 * bl) / 255;
+        el.style.setProperty('--grp-on-accent', lum > 0.65 ? '#111827' : '#ffffff');
+      } else {
+        el.style.removeProperty('--grp-r');
+        el.style.removeProperty('--grp-g');
+        el.style.removeProperty('--grp-b');
+        el.style.removeProperty('--grp-on-accent');
+      }
+    } else {
+      el.style.setProperty('--b-width', (b.borderWidth ?? 2) + 'px');
+      if (safeBorder) el.style.setProperty('--b-color', safeBorder);
+      else el.style.removeProperty('--b-color');
+    }
+  }
+
   function createBlockElement(b) {
     const c = getActiveCanvas(), el = document.createElement('div');
     const isFixedH = b.height !== 'auto' && !b.collapsed;
@@ -1615,39 +1856,16 @@
     el.style.width = b.width === 'auto' ? 'max-content' : b.width + 'px';
     el.style.height = b.collapsed ? 'auto' : (b.height === 'auto' ? 'auto' : b.height + 'px');
     el.style.maxWidth = b.width === 'auto' ? '560px' : 'none';
-    if (b.bgColor) {
-      if (b.isGroup && /^#[0-9a-f]{6}$/i.test(b.bgColor.trim())) {
-        const hex = b.bgColor.trim().slice(1);
-        const r = parseInt(hex.slice(0, 2), 16), g = parseInt(hex.slice(2, 4), 16), bl = parseInt(hex.slice(4, 6), 16);
-        el.style.background = `rgba(${r}, ${g}, ${bl}, 0.80)`;
-      } else {
-        el.style.background = b.bgColor;
-      }
-    }
-    if (b.textColor) el.style.color = b.textColor;
-    if (b.isGroup) {
-      const hlCol = b.highlightColor || b.borderColor;
-      if (hlCol && /^#[0-9a-f]{6}$/i.test(hlCol.trim())) {
-        const hex = hlCol.trim().slice(1);
-        const r = parseInt(hex.slice(0, 2), 16), g = parseInt(hex.slice(2, 4), 16), bl = parseInt(hex.slice(4, 6), 16);
-        el.style.setProperty('--grp-r', String(r));
-        el.style.setProperty('--grp-g', String(g));
-        el.style.setProperty('--grp-b', String(bl));
-        const lum = (0.299 * r + 0.587 * g + 0.114 * bl) / 255;
-        el.style.setProperty('--grp-on-accent', lum > 0.65 ? '#111827' : '#ffffff');
-      }
-    } else {
-      el.style.setProperty('--b-width', (b.borderWidth ?? 2) + 'px');
-      if (b.borderColor) el.style.setProperty('--b-color', b.borderColor);
+    if (!b.collapsed && b.height === 'auto' && Number(b.minAutoHeight) > 90) {
+      el.style.minHeight = Math.round(Number(b.minAutoHeight)) + 'px';
     }
 
-    const hc = b.textColor || '';
     const ceAttr = handMode ? 'false' : 'true';
     const groupHeaderControls = b.isGroup
       ? `<span class="g-group-badge" title="${t('groupCountLabel')}">${ICON_SVG.group} ${directChildren.length}</span><button class="g-header-btn" data-act="ungroup" title="${t('ungroupBlock')}">${ICON_SVG.ungroup}</button>`
       : '';
     el.innerHTML = `
-      <div class="g-block-header" style="${hc ? 'color:' + hc : ''}">
+      <div class="g-block-header">
         <div class="g-drag-handle" title="Move">${ICON_SVG.drag}</div>
         <button class="g-lock-btn ${b.locked ? 'is-locked' : ''}" data-act="lock" title="${b.locked ? t('unlockBlock') : t('lockBlock')}">${b.locked ? ICON_SVG.lock : ICON_SVG.unlock}</button>
         <button class="g-header-btn" data-act="collapse" title="${t('collapseBlock')}">${b.collapsed ? ICON_SVG.chevRight : ICON_SVG.chevDown}</button>
@@ -1655,10 +1873,11 @@
         <div class="g-header-actions">${groupHeaderControls}<button class="g-header-btn" data-act="settings" title="${t('blockSettings')}">${ICON_SVG.dots}</button></div>
       </div>
       <div class="g-block-body"><div class="g-rich-content" contenteditable="${ceAttr}"></div></div>
-      <div class="g-block-timestamp" style="${hc ? 'color:' + hc : ''}">${escHtml(b.updatedAt || '')}</div>
+      <div class="g-block-timestamp">${escHtml(b.updatedAt || '')}</div>
       ${['n','s','w','e','nw','ne','sw','se'].map((d) => `<div class="resize-handle rh-${d}" data-dir="${d}"><span class="rh-dot"></span></div>`).join('')}
       ${['top','right','bottom','left'].map((s) => `<div class="conn-anchor ${s}" data-side="${s}">+</div>`).join('')}
     `;
+    updateBlockVisualStyles(b, el);
 
     const titleEl = $('.g-block-title', el); titleEl.textContent = b.title || '';
     const richEl = $('.g-rich-content', el); richEl.innerHTML = F().sanitizeHtml(b.html || '');
@@ -1716,15 +1935,39 @@
         renderWorkspace();
         const curC = getActiveCanvas();
         if (curC) {
-          if (b.isGroup) ensureContainerHierarchyFree(curC, b, true);
-          else {
-            resolveCollisions(curC, [b.id], 16, { preferAxis: 'y' });
+          const curDom = $(`.g-block[data-id="${b.id}"]`);
+          if (b.isGroup) {
+            if (b.groupLayout === 'column' || b.groupLayout === 'grid') ensureContainerHierarchyFree(curC, b, true);
+            else if (curDom) {
+              const curW = Math.max(160, curDom.offsetWidth || 160);
+              const bounds = getStationaryMaxDims(curC, b, curW, 90);
+              if (bounds.rawMaxH < 90) ensureContainerHierarchyFree(curC, b, true);
+              else applyBlockSizeStyles(curC, b, curDom);
+            }
+          } else {
+            if (curDom) {
+              const curW = Math.max(160, curDom.offsetWidth || 160);
+              const bounds = getStationaryMaxDims(curC, b, curW, 90);
+              if (bounds.rawMaxH < 90) {
+                const d = getBlockWorldDims(b);
+                const safePos = projectOutOfObstacles(curC, b.x, b.y, d.w, d.h, b.parentGroupId || null, new Set([b.id]), MIN_BLOCK_GAP, b.x, b.y);
+                shiftBlockTree(curC, b, safePos.x - b.x, safePos.y - b.y, true);
+              } else {
+                if (b.height !== 'auto' && Number(b.height) > bounds.rawMaxH) {
+                  b.height = Math.max(90, bounds.rawMaxH);
+                }
+                applyBlockSizeStyles(curC, b, curDom);
+              }
+            }
             if (b.parentGroupId) {
               const p = curC.blocks.find((x) => x.id === b.parentGroupId);
               if (p) {
-                if (p.groupLayout === 'column' || p.groupLayout === 'grid') applyContainerAutoLayout(curC, p, true);
-                else fitGroupBoundsToBlock(p, b, curC);
-                ensureContainerHierarchyFree(curC, p, true);
+                if (p.groupLayout === 'column' || p.groupLayout === 'grid') {
+                  applyContainerAutoLayout(curC, p, true);
+                  ensureContainerHierarchyFree(curC, p, true);
+                } else {
+                  fitGroupBoundsToBlock(p, b, curC);
+                }
               }
             }
           }
@@ -1911,7 +2154,7 @@
         el.style.left = b.x + 'px'; el.style.top = b.y + 'px';
         const dx = b.x - start.bx, dy = b.y - start.by;
         group.forEach((g) => { g.blk._userMoved = true; g.blk.x = g.sx + dx; g.blk.y = g.sy + dy; if (g.dom) { g.dom.style.left = g.blk.x + 'px'; g.dom.style.top = g.blk.y + 'px'; } });
-        renderConnections();
+        scheduleRenderConnections();
       };
 
       const onUp = (ev) => {
@@ -1965,7 +2208,7 @@
           if (b.isGroup && ensureContainerHierarchyFree(c, b, true)) membershipChanged = true;
         }
         if (membershipChanged) { markBlockEdited(b, el); renderWorkspace(); }
-        else renderConnections();
+        else { applyBlockSizeStyles(c, b, el); const d = getBlockWorldDims(b); lastBlockDims.set(b.id, { w: d.w, h: d.h }); renderConnections(); }
         persistState();
       };
       handle.addEventListener('pointermove', onMove); handle.addEventListener('pointerup', onUp); handle.addEventListener('pointercancel', onUp);
@@ -2040,23 +2283,25 @@
 
           const clamped = clampResizeToObstacles(c, b, nx, ny, nw, nh, dir, excl, MIN_BLOCK_GAP);
           if (allowW) {
-            b.x = clamped.x; b.width = clamped.w; b.manualWidth = true;
+            b.x = clamped.x; b.width = clamped.w; b.manualWidth = true; delete b.minAutoWidth;
             el.style.left = b.x + 'px'; el.style.width = b.width + 'px'; el.style.minWidth = '';
           }
           if (allowH) {
-            b.y = clamped.y; b.height = clamped.h; b.manualHeight = true;
+            b.y = clamped.y; b.height = clamped.h; b.manualHeight = true; delete b.minAutoHeight;
             el.style.top = b.y + 'px'; el.style.height = b.height + 'px'; el.style.minHeight = ''; el.classList.add('fixed-h');
+            el.style.maxHeight = ''; el.classList.remove('clamped-h');
+          } else if (allowW && b.height === 'auto' && !b.collapsed) {
+            clampBlockAutoBounds(c, b, el, clamped.w, curDims.h);
           }
           const newDims = getBlockWorldDims(b);
-          syncGuide(b.x, b.y, newDims.w, newDims.h, ev.clientX, ev.clientY); renderConnections();
+          syncGuide(b.x, b.y, newDims.w, newDims.h, ev.clientX, ev.clientY); scheduleRenderConnections();
         };
         const cleanup = () => {
           el.classList.remove('resizing'); guide.remove(); badge.remove();
           rh.removeEventListener('pointermove', onMove); rh.removeEventListener('pointerup', cleanup); rh.removeEventListener('pointercancel', cleanup);
           let needRerender = false;
           if (allowW && !allowH && b.height === 'auto' && !b.collapsed) {
-            if (b.isGroup) ensureContainerHierarchyFree(c, b, true);
-            else resolveCollisions(c, [b.id], MIN_BLOCK_GAP, { preferAxis: 'y' });
+            clampBlockAutoBounds(c, b, el);
           }
           if (b.isGroup && (b.groupLayout === 'column' || b.groupLayout === 'grid')) {
             if (applyContainerAutoLayout(c, b, true)) needRerender = true;
@@ -2067,10 +2312,10 @@
             if (p) {
               if (p.groupLayout === 'column' || p.groupLayout === 'grid') {
                 if (applyContainerAutoLayout(c, p, true)) needRerender = true;
+                if (ensureContainerHierarchyFree(c, p, true)) needRerender = true;
               } else if (fitGroupBoundsToBlock(p, b, c)) {
                 needRerender = true;
               }
-              if (ensureContainerHierarchyFree(c, p, true)) needRerender = true;
             }
           }
           if (needRerender) renderWorkspace();
@@ -2086,9 +2331,19 @@
   function createImageElement(b, imgObj, blockEl) {
     const wrap = document.createElement('div');
     wrap.className = 'g-img-wrap' + (!imgObj.height ? ' auto-img-h' : '');
-    wrap.style.cssText = `width:${imgObj.width || 240}px;height:${imgObj.height ? imgObj.height + 'px' : 'auto'};border-radius:${imgObj.radius || 0}px;overflow:hidden;border:${imgObj.borderWidth || 0}px solid ${imgObj.borderColor || '#4f46e5'};`;
+    const safeCol = F().sanitizeColor(imgObj.borderColor, '#4f46e5');
+    const safeFit = (imgObj.fit === 'cover' || imgObj.fit === 'fill') ? imgObj.fit : 'contain';
+    wrap.style.width = `${Number(imgObj.width) || 240}px`;
+    wrap.style.height = imgObj.height ? `${Number(imgObj.height)}px` : 'auto';
+    wrap.style.borderRadius = `${Number(imgObj.radius) || 0}px`;
+    wrap.style.overflow = 'hidden';
+    wrap.style.border = `${Number(imgObj.borderWidth) || 0}px solid ${safeCol}`;
     const safeSrc = F().isSafeImageSrc(imgObj.src) ? imgObj.src : '';
-    wrap.innerHTML = `<img src="${escHtml(safeSrc)}" style="object-fit:${imgObj.fit || 'contain'}" alt="">`;
+    const imgEl = document.createElement('img');
+    if (safeSrc) imgEl.src = safeSrc;
+    imgEl.style.objectFit = safeFit;
+    imgEl.alt = '';
+    wrap.appendChild(imgEl);
     wrap.onclick = (e) => { e.stopPropagation(); if (handMode) return; openImageSettingsPopover(b, imgObj, wrap, blockEl); };
     return wrap;
   }
@@ -2096,7 +2351,8 @@
   function openImageSettingsPopover(b, imgObj, wrap, blockEl) {
     if (handMode) return;
     closeAllPopovers(); const pop = $('#image-settings-popover'), r = wrap.getBoundingClientRect();
-    pop.innerHTML = `<b>${t('imageSettings')}</b><div class="pop-row"><span>${t('widthLabel')}</span><input type="range" id="im-w" min="60" max="600" value="${imgObj.width||240}"></div><div class="pop-row"><span>${t('heightLabel')} (0=${t('free')})</span><input type="range" id="im-h" min="0" max="500" value="${imgObj.height||0}"></div><div class="pop-row"><span>${t('radius')}</span><input type="range" id="im-r" min="0" max="60" value="${imgObj.radius||0}"></div><div class="pop-row"><span>${t('border')}</span><input type="range" id="im-b" min="0" max="14" value="${imgObj.borderWidth||0}"></div><div class="pop-row"><span>${t('borderColor')}</span><label class="custom-color-chip"><span class="custom-color-chip-dot" id="im-bc-dot" style="background:${escHtml(imgObj.borderColor||'#4f46e5')}"></span><span>${t('customColor')}</span><input type="color" id="im-bc" value="${escHtml(imgObj.borderColor||'#4f46e5')}"></label></div><div class="pop-row"><span>${t('fit')}</span><select id="im-fit" class="rt-select"><option value="contain" ${imgObj.fit==='contain'?'selected':''}>${t('fitContain')}</option><option value="cover" ${imgObj.fit==='cover'?'selected':''}>${t('fitCover')}</option><option value="fill" ${imgObj.fit==='fill'?'selected':''}>${t('fitFill')}</option></select></div><button id="im-del" class="ui-btn small danger">${t('deleteImage')}</button>`;
+    const safeCol = F().sanitizeColor(imgObj.borderColor, '#4f46e5');
+    pop.innerHTML = `<b>${t('imageSettings')}</b><div class="pop-row"><span>${t('widthLabel')}</span><input type="range" id="im-w" min="60" max="600" value="${imgObj.width||240}"></div><div class="pop-row"><span>${t('heightLabel')} (0=${t('free')})</span><input type="range" id="im-h" min="0" max="500" value="${imgObj.height||0}"></div><div class="pop-row"><span>${t('radius')}</span><input type="range" id="im-r" min="0" max="60" value="${imgObj.radius||0}"></div><div class="pop-row"><span>${t('border')}</span><input type="range" id="im-b" min="0" max="14" value="${imgObj.borderWidth||0}"></div><div class="pop-row"><span>${t('borderColor')}</span><label class="custom-color-chip"><span class="custom-color-chip-dot" id="im-bc-dot" style="background:${escHtml(safeCol)}"></span><span>${t('customColor')}</span><input type="color" id="im-bc" value="${escHtml(safeCol)}"></label></div><div class="pop-row"><span>${t('fit')}</span><select id="im-fit" class="rt-select"><option value="contain" ${imgObj.fit==='contain'?'selected':''}>${t('fitContain')}</option><option value="cover" ${imgObj.fit==='cover'?'selected':''}>${t('fitCover')}</option><option value="fill" ${imgObj.fit==='fill'?'selected':''}>${t('fitFill')}</option></select></div><button id="im-del" class="ui-btn small danger">${t('deleteImage')}</button>`;
     positionPopover(pop, r.right + 8, r.top);
     const sync = () => {
       pushUndoDebounced();
@@ -2114,14 +2370,15 @@
 
   function createTableElement(b, tbl, blockEl) {
     const wrap = document.createElement('div'); wrap.className = 'g-table-wrap';
-    const table = document.createElement('table'); table.className = 'g-table'; table.style.setProperty('--grid-color', tbl.gridColor || '#9ca3af');
+    const table = document.createElement('table'); table.className = 'g-table';
+    table.style.setProperty('--grid-color', F().sanitizeColor(tbl.gridColor, '#9ca3af'));
     tbl.rows.forEach((row, ri) => {
       const tr = document.createElement('tr');
       row.forEach((cellVal, ci) => {
         const cell = document.createElement(ri === 0 ? 'th' : 'td');
         if (!tbl.hasHtmlCells) cell.dataset.editableCell = '1';
         cell.contentEditable = !tbl.hasHtmlCells && !handMode;
-        if (tbl.hasHtmlCells) cell.innerHTML = cellVal; else cell.innerText = cellVal;
+        if (tbl.hasHtmlCells) cell.innerHTML = F().sanitizeHtml(String(cellVal ?? '')); else cell.innerText = cellVal;
         cell.oninput = () => { if (handMode) return; pushUndoDebounced(); tbl.rows[ri][ci] = cell.innerText; markBlockEdited(b, blockEl); persistState(); };
         if (!tbl.readOnlyHeader && !tbl.hasHtmlCells) cell.oncontextmenu = (e) => { e.preventDefault(); if (handMode) return; openTableSettingsPopover(b, tbl, table, cell); };
         tr.appendChild(cell);
@@ -2162,16 +2419,21 @@
     const borderOrHighlightHtml = b.isGroup
       ? `<div><small>${t('containerHighlight')}:</small><div class="palette-grid">${makeSw('highlightColor', b.highlightColor || b.borderColor || '')}</div></div>`
       : `<div class="pop-row"><span id="bs-bw-lbl">${t('borderWidth')} (${b.borderWidth??2}px)</span><input type="range" id="bs-bw" min="0" max="20" value="${b.borderWidth??2}"></div><div><small>${t('borderColor')}:</small><div class="palette-grid">${makeSw('borderColor')}</div></div>`;
-    pop.innerHTML = `<b>${t('blockSettings')}</b><div class="pop-row"><span>${t('widthPx')}</span><div style="display:flex;gap:4px"><input type="number" id="bs-wn" class="size-num-input" min="160" max="2400" placeholder="${t('autoPlaceholder')}" value="${b.width==='auto'?'':Math.round(b.width)}"><button id="bs-tw" class="ui-btn small">${b.width==='auto'?t('fixBtn'):t('freeBtn')}</button></div></div><div class="pop-row"><span>${t('heightPx')}</span><div style="display:flex;gap:4px"><input type="number" id="bs-hn" class="size-num-input" min="90" max="2400" placeholder="${t('autoPlaceholder')}" value="${b.height==='auto'?'':Math.round(b.height)}"><button id="bs-th" class="ui-btn small">${b.height==='auto'?t('fixBtn'):t('freeBtn')}</button></div></div><div class="pop-row"><button id="bs-front" class="ui-btn small">${t('bringFront')}</button><button id="bs-back" class="ui-btn small">${t('sendBack')}</button></div>${borderOrHighlightHtml}<div><small>${t('blockBg')}:</small><div class="palette-grid">${makeSw('bgColor')}</div></div><div><small>${t('textColor')}:</small><div class="palette-grid">${makeSw('textColor')}</div></div>${b.isGroup?`<div class="pop-row"><span>${t('containerLayout')}</span><select id="bs-glayout" class="rt-select"><option value="free" ${gLayout==='free'?'selected':''}>${t('layoutFree')}</option><option value="column" ${gLayout==='column'?'selected':''}>${t('layoutColumn')}</option><option value="grid" ${gLayout==='grid'?'selected':''}>${t('layoutGrid')}</option></select></div><div class="pop-row">${hasGroupChildren?`<button id="bs-fit-group" class="ui-btn small">${t('fitGroup')}</button>`:''}<button id="bs-ungrp" class="ui-btn small">${t('ungroupBlock')}</button></div>`:''}<div class="pop-row"><button id="bs-dup" class="ui-btn small">${t('duplicate')}</button><button id="bs-tpl" class="ui-btn small">${t('saveAsTpl')}</button></div><button id="bs-del" class="ui-btn small danger">${t('delete')}</button>`;
+    const initRealDims = getExactBlockDimensions(c, b, blockEl);
+    const initWVal = Math.round(initRealDims.w);
+    const initHVal = Math.round(initRealDims.h);
+    pop.innerHTML = `<b>${t('blockSettings')}</b><div class="pop-row"><span>${t('widthPx')}</span><div style="display:flex;gap:4px"><input type="number" id="bs-wn" class="size-num-input" min="160" max="2400" placeholder="${t('autoPlaceholder')}" value="${initWVal}"><button id="bs-tw" class="ui-btn small${b.manualWidth?' active':''}">${b.manualWidth?t('freeBtn'):t('fixBtn')}</button></div></div><div class="pop-row"><span>${t('heightPx')}</span><div style="display:flex;gap:4px"><input type="number" id="bs-hn" class="size-num-input" min="90" max="2400" placeholder="${t('autoPlaceholder')}" value="${initHVal}"><button id="bs-th" class="ui-btn small${b.manualHeight?' active':''}">${b.manualHeight?t('freeBtn'):t('fixBtn')}</button></div></div>${borderOrHighlightHtml}<div><small>${t('blockBg')}:</small><div class="palette-grid">${makeSw('bgColor')}</div></div><div><small>${t('textColor')}:</small><div class="palette-grid">${makeSw('textColor')}</div></div>${b.isGroup?`<div class="pop-row"><span>${t('containerLayout')}</span><select id="bs-glayout" class="rt-select"><option value="free" ${gLayout==='free'?'selected':''}>${t('layoutFree')}</option><option value="column" ${gLayout==='column'?'selected':''}>${t('layoutColumn')}</option><option value="grid" ${gLayout==='grid'?'selected':''}>${t('layoutGrid')}</option></select></div><div class="pop-row">${hasGroupChildren?`<button id="bs-fit-group" class="ui-btn small">${t('fitGroup')}</button>`:''}<button id="bs-ungrp" class="ui-btn small">${t('ungroupBlock')}</button></div>`:''}<div class="pop-row"><button id="bs-dup" class="ui-btn small">${t('duplicate')}</button><button id="bs-tpl" class="ui-btn small">${t('saveAsTpl')}</button></div><button id="bs-del" class="ui-btn small danger">${t('delete')}</button>`;
     positionPopover(pop, r.right + 8, r.top);
     const isAutoLayoutGrp = b.isGroup && (gLayout === 'column' || gLayout === 'grid');
-    const isFixedW = () => b.width !== 'auto' && (!isAutoLayoutGrp || !!b.manualWidth);
-    const isFixedH = () => b.height !== 'auto' && (!isAutoLayoutGrp || !!b.manualHeight);
+    const isFixedW = () => !!b.manualWidth;
+    const isFixedH = () => !!b.manualHeight;
     const refreshPop = () => openBlockSettingsPopover(b, $(`.g-block[data-id="${b.id}"] [data-act="settings"]`));
     const wnInput = $('#bs-wn', pop), hnInput = $('#bs-hn', pop), twBtn = $('#bs-tw', pop), thBtn = $('#bs-th', pop);
     const syncDimUI = (force = false) => {
-      if (force || document.activeElement !== wnInput) wnInput.value = isFixedW() ? String(Math.round(b.width)) : '';
-      if (force || document.activeElement !== hnInput) hnInput.value = isFixedH() ? String(Math.round(b.height)) : '';
+      const dom = $(`.g-block[data-id="${b.id}"]`);
+      const realDims = getExactBlockDimensions(c, b, dom);
+      if (force || document.activeElement !== wnInput) wnInput.value = String(Math.round(realDims.w));
+      if (force || document.activeElement !== hnInput) hnInput.value = String(Math.round(realDims.h));
       twBtn.textContent = isFixedW() ? t('freeBtn') : t('fixBtn');
       thBtn.textContent = isFixedH() ? t('freeBtn') : t('fixBtn');
       twBtn.classList.toggle('active', isFixedW());
@@ -2192,28 +2454,39 @@
       const prevDims = getBlockWorldDims(b);
       isResolvingLayout = true;
       try {
+        const minW = getGroupMinBound('w');
+        const minH = getGroupMinBound('h');
+        const boundsW = getStationaryMaxDims(c, b, prevDims.w, prevDims.h);
+        if (b.width !== 'auto') {
+          b.width = Math.max(minW, Math.min(Math.round(Number(b.width) || minW), boundsW.maxW));
+        }
         if (dom) applyBlockSizeStyles(c, b, dom);
-        const nextDims = getBlockWorldDims(b);
-        const preferAxis = axis === 'w' && nextDims.w >= prevDims.w ? 'x' : 'y';
+
+        const curW = b.width === 'auto'
+          ? (dom ? Math.max(160, Math.ceil(parseFloat(getComputedStyle(dom).width) || dom.offsetWidth || prevDims.w)) : prevDims.w)
+          : Number(b.width);
+        const boundsH = getStationaryMaxDims(c, b, curW, prevDims.h);
+        if (b.height !== 'auto') {
+          b.height = Math.max(minH, Math.min(Math.round(Number(b.height) || minH), boundsH.maxH));
+          if (b.collapsed) b._lastExpandedH = b.height;
+        }
+        if (dom) applyBlockSizeStyles(c, b, dom);
+
         if (isAutoLayoutGrp) {
           applyContainerAutoLayout(c, b, false);
           ensureContainerHierarchyFree(c, b, false);
           needWorkspaceRerender = true;
-        } else if (b.isGroup) {
-          ensureContainerHierarchyFree(c, b, true);
-        } else {
-          resolveCollisions(c, [b.id], MIN_BLOCK_GAP, { preferAxis });
         }
         if (b.parentGroupId) {
           const p = c.blocks.find((x) => x.id === b.parentGroupId);
           if (p) {
             if (p.groupLayout === 'column' || p.groupLayout === 'grid') {
               applyContainerAutoLayout(c, p, false);
+              ensureContainerHierarchyFree(c, p, false);
               needWorkspaceRerender = true;
             } else {
               fitGroupBoundsToBlock(p, b, c);
             }
-            ensureContainerHierarchyFree(c, p, !needWorkspaceRerender);
           }
         }
       } finally {
@@ -2241,10 +2514,20 @@
     };
     const commitManualDim = (axis, rawStr) => {
       const trimmed = String(rawStr ?? '').trim();
+      const dom = $(`.g-block[data-id="${b.id}"]`);
       pushUndo();
       if (!trimmed) {
-        if (axis === 'w') { b.width = 'auto'; b.manualWidth = false; }
-        else { b.height = 'auto'; b.manualHeight = false; delete b._lastExpandedH; }
+        const curReal = getExactBlockDimensions(c, b, dom);
+        if (axis === 'w') {
+          b.width = curReal.w;
+          b.manualWidth = false;
+          if (b.isGroup) b.minAutoWidth = curReal.w;
+        } else {
+          b.height = 'auto';
+          b.manualHeight = false;
+          b.minAutoHeight = curReal.h;
+          delete b._lastExpandedH;
+        }
       } else {
         const parsed = parseInt(trimmed, 10);
         const minDim = getGroupMinBound(axis);
@@ -2252,9 +2535,11 @@
         if (axis === 'w') {
           b.width = req;
           b.manualWidth = true;
+          delete b.minAutoWidth;
         } else {
           b.height = req;
           b.manualHeight = true;
+          delete b.minAutoHeight;
           if (b.collapsed) b._lastExpandedH = req;
         }
       }
@@ -2264,32 +2549,34 @@
       const dom = $(`.g-block[data-id="${b.id}"]`);
       if (!dom) return;
       const trimmed = String(rawStr ?? '').trim();
+      if (!trimmed) return;
       const v = parseInt(trimmed, 10);
       const minDim = getGroupMinBound(axis);
+      const curDims = getBlockWorldDims(b);
+      const bounds = getStationaryMaxDims(c, b, curDims.w, curDims.h);
       isResolvingLayout = true;
       try {
-        if (!trimmed) {
-          if (axis === 'w') {
-            dom.style.width = b.width === 'auto' ? 'max-content' : b.width + 'px';
-            dom.style.maxWidth = b.width === 'auto' ? '560px' : 'none';
-          } else if (!b.collapsed) {
-            dom.style.height = b.height === 'auto' ? 'auto' : b.height + 'px';
-            dom.classList.toggle('fixed-h', b.height !== 'auto');
-          }
-          renderConnections();
-          return;
-        }
         if (!Number.isFinite(v) || v < minDim || v > 2400) return;
         if (axis === 'w') {
+          const clampedW = Math.max(minDim, Math.min(v, bounds.maxW));
           dom.style.maxWidth = 'none';
           dom.style.minWidth = '';
-          dom.style.width = v + 'px';
+          dom.style.width = clampedW + 'px';
+          if (b.height === 'auto' && !b.collapsed) {
+            clampBlockAutoBounds(c, b, dom, clampedW, curDims.h);
+            if (document.activeElement !== hnInput) {
+              hnInput.value = String(Math.round(getExactBlockDimensions(c, b, dom).h));
+            }
+          }
         } else if (!b.collapsed) {
+          const clampedH = Math.max(minDim, Math.min(v, bounds.maxH));
           dom.style.minHeight = '';
-          dom.style.height = v + 'px';
+          dom.style.maxHeight = '';
+          dom.classList.remove('clamped-h');
+          dom.style.height = clampedH + 'px';
           dom.classList.add('fixed-h');
         }
-        renderConnections();
+        scheduleRenderConnections();
       } finally {
         isResolvingLayout = false;
       }
@@ -2318,10 +2605,16 @@
         pushUndo();
         b.width = getExactBlockDimensions(c, b, dom).w;
         b.manualWidth = true;
+        delete b.minAutoWidth;
         finalizeDimChange('w');
       } else {
         dirtyW = false;
-        commitManualDim('w', '');
+        pushUndo();
+        const curW = getExactBlockDimensions(c, b, dom).w;
+        b.width = curW;
+        b.manualWidth = false;
+        if (b.isGroup) b.minAutoWidth = curW;
+        finalizeDimChange('w');
       }
     };
     thBtn.onclick = () => {
@@ -2334,17 +2627,18 @@
         pushUndo();
         b.height = getExactBlockDimensions(c, b, dom).h;
         b.manualHeight = true;
+        delete b.minAutoHeight;
         finalizeDimChange('h');
       } else {
         dirtyH = false;
-        commitManualDim('h', '');
+        pushUndo();
+        const curH = getExactBlockDimensions(c, b, dom).h;
+        b.height = 'auto';
+        b.manualHeight = false;
+        b.minAutoHeight = curH;
+        delete b._lastExpandedH;
+        finalizeDimChange('h');
       }
-    };
-    $('#bs-front', pop).onclick = () => { pushUndo(); b.zIndex = Math.max(10, ...c.blocks.map((x) => x.zIndex ?? 10)) + 1; renderWorkspace(); persistState(); };
-    $('#bs-back', pop).onclick = () => {
-      pushUndo(); const minZ = Math.min(...c.blocks.map((x) => x.zIndex ?? 10));
-      if (minZ <= 1) c.blocks.forEach((x) => { x.zIndex = (x.zIndex ?? 10) + 1; });
-      b.zIndex = Math.max(1, minZ - 1); renderWorkspace(); persistState();
     };
     const bwInput = $('#bs-bw', pop);
     if (bwInput) {
@@ -2359,9 +2653,17 @@
     $$('.swatch', pop).forEach((sw) => {
       sw.onclick = () => {
         pushUndo();
-        b[sw.dataset.prop] = sw.dataset.col;
-        if (sw.dataset.prop === 'highlightColor') b.borderColor = '';
-        renderWorkspace(); refreshPop(); persistState();
+        const prop = sw.dataset.prop;
+        b[prop] = sw.dataset.col;
+        if (prop === 'highlightColor') b.borderColor = '';
+        const curDom = $(`.g-block[data-id="${b.id}"]`) || blockEl;
+        updateBlockVisualStyles(b, curDom);
+        const swatchGroup = sw.closest('.palette-grid');
+        if (swatchGroup) {
+          $$('.swatch', swatchGroup).forEach((btn) => btn.classList.toggle('active', btn === sw));
+        }
+        markBlockEdited(b, curDom);
+        persistState();
       };
     });
     if ($('#bs-glayout', pop)) {
@@ -2422,28 +2724,52 @@
     connectSource = null; $$('.conn-anchor.active-source').forEach((a) => a.classList.remove('active-source')); renderWorkspace(); persistState();
   }
 
-  function getAnchorWorldPoint(blockId, side) {
-    const b = getActiveCanvas().blocks.find((x) => x.id === blockId), el = $(`.g-block[data-id="${blockId}"]`);
-    if (!b || !el) return null;
-    const w = el.offsetWidth, h = el.offsetHeight;
-    if (side === 'top') return { x: b.x + w / 2, y: b.y };
-    if (side === 'bottom') return { x: b.x + w / 2, y: b.y + h };
-    if (side === 'left') return { x: b.x, y: b.y + h / 2 };
-    return { x: b.x + w, y: b.y + h / 2 };
+  function buildConnectionRectCache(c) {
+    const cache = new Map();
+    if (!c) return cache;
+    (c.blocks || []).forEach((blk) => {
+      if (isBlockHiddenByCollapsedGroup(c, blk)) return;
+      const d = getBlockWorldDims(blk);
+      cache.set(blk.id, { id: blk.id, x: blk.x, y: blk.y, w: d.w, h: d.h, blk });
+    });
+    return cache;
   }
 
-  function getConnectionObstacles(c, fromBlockId, toBlockId) {
+  function getAnchorWorldPoint(blockId, side, rectCache = null) {
+    const cached = rectCache && rectCache.get(blockId);
+    let x, y, w, h;
+    if (cached) {
+      x = cached.x; y = cached.y; w = cached.w; h = cached.h;
+    } else {
+      const b = getActiveCanvas()?.blocks.find((x0) => x0.id === blockId), el = $(`.g-block[data-id="${blockId}"]`);
+      if (!b || !el) return null;
+      x = b.x; y = b.y; w = el.offsetWidth; h = el.offsetHeight;
+    }
+    if (side === 'top') return { x: x + w / 2, y };
+    if (side === 'bottom') return { x: x + w / 2, y: y + h };
+    if (side === 'left') return { x, y: y + h / 2 };
+    return { x: x + w, y: y + h / 2 };
+  }
+
+  function getConnectionObstacles(c, fromBlockId, toBlockId, rectCache = null) {
     if (!c) return [];
     const enclosingAncestors = new Set();
     [fromBlockId, toBlockId].forEach((bid) => {
-      let cur = c.blocks.find((x) => x.id === bid);
+      let cur = rectCache?.get(bid)?.blk || c.blocks.find((x) => x.id === bid);
       const seen = new Set();
       while (cur && cur.parentGroupId && !seen.has(cur.id)) {
         seen.add(cur.id);
         enclosingAncestors.add(cur.parentGroupId);
-        cur = c.blocks.find((x) => x.id === cur.parentGroupId);
+        cur = rectCache?.get(cur.parentGroupId)?.blk || c.blocks.find((x) => x.id === cur.parentGroupId);
       }
     });
+    if (rectCache) {
+      const out = [];
+      rectCache.forEach((r, id) => {
+        if (!enclosingAncestors.has(id)) out.push({ id: r.id, x: r.x, y: r.y, w: r.w, h: r.h });
+      });
+      return out;
+    }
     return c.blocks
       .filter((x) => !isBlockHiddenByCollapsedGroup(c, x) && !enclosingAncestors.has(x.id))
       .map((x) => {
@@ -2465,21 +2791,25 @@
   function buildConnArrowMarkerDef(markerId, col, cn) {
     if (!cn || !cn.arrow) return '';
     const { mw, mh, refX, refY } = getConnArrowMetrics(cn);
-    return `<marker id="${markerId}" viewBox="0 0 12 12" markerUnits="userSpaceOnUse" markerWidth="${mw}" markerHeight="${mh}" refX="${refX}" refY="${refY}" orient="auto"><path d="M0,1 L11.4,6 L0,11 Z" fill="${col}"/></marker>`;
+    const safeId = String(markerId || '').replace(/[^a-zA-Z0-9_-]/g, '');
+    const safeCol = F().sanitizeColor(col, '#4f46e5');
+    return `<marker id="${safeId}" viewBox="0 0 12 12" markerUnits="userSpaceOnUse" markerWidth="${mw}" markerHeight="${mh}" refX="${refX}" refY="${refY}" orient="auto"><path d="M0,1 L11.4,6 L0,11 Z" fill="${escHtml(safeCol)}"/></marker>`;
   }
 
-  function buildRoutedConnection(c, cn, offsetX = 0, offsetY = 0) {
+  function buildRoutedConnection(c, cn, offsetX = 0, offsetY = 0, rectCache = null) {
     const fromId = getVisibleConnectionTargetId(c, cn.from.blockId);
     const toId = getVisibleConnectionTargetId(c, cn.to.blockId);
     if (fromId === toId && cn.from.blockId !== cn.to.blockId) return null;
-    const fromBlk = c.blocks.find((x) => x.id === fromId);
-    const toBlk = c.blocks.find((x) => x.id === toId);
-    const p1 = getAnchorWorldPoint(fromId, cn.from.side);
-    const p2 = getAnchorWorldPoint(toId, cn.to.side);
+    const fRect = rectCache?.get(fromId);
+    const tRect = rectCache?.get(toId);
+    const fromBlk = fRect ? fRect.blk : c.blocks.find((x) => x.id === fromId);
+    const toBlk = tRect ? tRect.blk : c.blocks.find((x) => x.id === toId);
+    const p1 = getAnchorWorldPoint(fromId, cn.from.side, rectCache);
+    const p2 = getAnchorWorldPoint(toId, cn.to.side, rectCache);
     if (!fromBlk || !toBlk || !p1 || !p2) return null;
-    const fd = getBlockWorldDims(fromBlk);
-    const td = getBlockWorldDims(toBlk);
-    const obstacles = getConnectionObstacles(c, fromId, toId);
+    const fd = fRect ? { w: fRect.w, h: fRect.h } : getBlockWorldDims(fromBlk);
+    const td = tRect ? { w: tRect.w, h: tRect.h } : getBlockWorldDims(toBlk);
+    const obstacles = getConnectionObstacles(c, fromId, toId, rectCache);
     return F().computeConnectionRoute({
       p1, side1: cn.from.side, fromRect: { id: fromId, x: fromBlk.x, y: fromBlk.y, w: fd.w, h: fd.h },
       p2, side2: cn.to.side, toRect: { id: toId, x: toBlk.x, y: toBlk.y, w: td.w, h: td.h },
@@ -2492,16 +2822,28 @@
     });
   }
 
+  function scheduleRenderConnections() {
+    if (connRenderRaf) return;
+    connRenderRaf = requestAnimationFrame(() => {
+      connRenderRaf = null;
+      renderConnections();
+    });
+  }
+
   function renderConnections() {
-    const svg = $('#connections-layer'), c = getActiveCanvas(); if (!c) return;
+    if (connRenderRaf) { cancelAnimationFrame(connRenderRaf); connRenderRaf = null; }
+    const svg = $('#connections-layer'), c = getActiveCanvas(); if (!c || !svg) return;
     const OFFSET = 20000; let defs = '<defs>', body = '';
+    const rectCache = buildConnectionRectCache(c);
     c.connections.forEach((cn) => {
-      const route = buildRoutedConnection(c, cn, OFFSET, OFFSET);
+      const route = buildRoutedConnection(c, cn, OFFSET, OFFSET, rectCache);
       if (!route || !route.d) return;
-      const col = cn.color || '#4f46e5';
-      defs += buildConnArrowMarkerDef(`arr-${cn.id}`, col, cn);
+      const safeId = String(cn.id || '').replace(/[^a-zA-Z0-9_-]/g, '');
+      const col = F().sanitizeColor(cn.color, '#4f46e5');
+      const thick = Math.min(10, Math.max(1, Number(cn.thickness) || 2));
+      defs += buildConnArrowMarkerDef(`arr-${safeId}`, col, cn);
       const dash = cn.style === 'dashed' ? '8,6' : cn.style === 'dotted' ? '2,5' : '', lw = Math.max(64, (cn.label || '').length * 7 + 18);
-      body += `<g data-conn-id="${cn.id}"><path d="${route.d}" fill="none" stroke="rgba(0,0,0,0.001)" stroke-width="24" class="conn-hit"/><path class="conn-vis" d="${route.d}" fill="none" stroke="${col}" stroke-width="${cn.thickness||2}" ${dash?`stroke-dasharray="${dash}"`:''} ${cn.arrow?`marker-end="url(#arr-${cn.id})"`:''}/>${cn.label?`<g class="conn-label-g" transform="translate(${route.lx},${route.ly})"><rect x="${-lw/2}" y="-12" width="${lw}" height="24" rx="8" fill="var(--bg-surface)" stroke="${col}" stroke-width="1.2"/><text x="0" y="4" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--text-main)">${escHtml(cn.label)}</text></g>`:''}</g>`;
+      body += `<g data-conn-id="${escHtml(cn.id)}"><path d="${route.d}" fill="none" stroke="rgba(0,0,0,0.001)" stroke-width="24" class="conn-hit"/><path class="conn-vis" d="${route.d}" fill="none" stroke="${escHtml(col)}" stroke-width="${thick}" ${dash?`stroke-dasharray="${dash}"`:''} ${cn.arrow?`marker-end="url(#arr-${safeId})"`:''}/>${cn.label?`<g class="conn-label-g" transform="translate(${route.lx},${route.ly})"><rect x="${-lw/2}" y="-12" width="${lw}" height="24" rx="8" fill="var(--bg-surface)" stroke="${escHtml(col)}" stroke-width="1.2"/><text x="0" y="4" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--text-main)">${escHtml(cn.label)}</text></g>`:''}</g>`;
     });
     svg.innerHTML = defs + '</defs>' + body;
     $$('[data-conn-id]', svg).forEach((g) => {
@@ -2512,6 +2854,7 @@
         let dragged = false;
         const st = { px: e.clientX, py: e.clientY, ox: cn.bendOffset?.x || 0, oy: cn.bendOffset?.y || 0 };
         const hitPath = $('.conn-hit', g), visPath = $('.conn-vis', g), lblG = $('.conn-label-g', g);
+        const dragRectCache = buildConnectionRectCache(c);
         const mv = (ev) => {
           if (!cn.curved) return;
           if (Math.hypot(ev.clientX - st.px, ev.clientY - st.py) > 7) {
@@ -2520,7 +2863,7 @@
           }
           if (!dragged) return;
           cn.bendOffset = { x: st.ox + ((ev.clientX - st.px) * 2) / c.viewport.zoom, y: st.oy + ((ev.clientY - st.py) * 2) / c.viewport.zoom };
-          const route = buildRoutedConnection(c, cn, OFFSET, OFFSET);
+          const route = buildRoutedConnection(c, cn, OFFSET, OFFSET, dragRectCache);
           if (!route || !route.d) return;
           if (hitPath) hitPath.setAttribute('d', route.d);
           if (visPath) visPath.setAttribute('d', route.d);
@@ -2941,7 +3284,11 @@
 
     if (!targetEl) return;
     try {
-      const exportScale = (fullW * fullH > 9000000) ? 1.5 : 2;
+      const baseScale = (fullW * fullH > 9000000) ? 1.5 : 2;
+      const maxSide = Math.max(fullW, fullH, 1);
+      const area = Math.max(fullW * fullH, 1);
+      const exportScale = Math.max(0.25, Math.min(baseScale, 12000 / maxSide, Math.sqrt(48000000 / area)));
+      if (exportScale < 0.99) showToast(t('exportTooLarge'));
       const canvasImg = await window.html2canvas(targetEl, {
         backgroundColor: bg,
         scale: exportScale,
@@ -3066,6 +3413,11 @@
     pop.style.left = Math.max(8, Math.min(left, vw - r.width - 8)) + 'px'; pop.style.top = Math.max(58, Math.min(top, vh - r.height - 8)) + 'px';
   }
 
+  function cloneEmbeddedItemsWithNewIds(list) {
+    if (!Array.isArray(list) || !list.length) return [];
+    return JSON.parse(JSON.stringify(list)).map((item) => ({ ...item, id: uid() }));
+  }
+
   function spawnBlock(opts) {
     const c = getActiveCanvas(); if (!c) return null;
     const pt = screenToWorld(window.innerWidth / 2, window.innerHeight / 2);
@@ -3083,8 +3435,11 @@
       locked: false, collapsed: false, isSection: false, isGroup: isContainer,
       groupLayout: (opts.groupLayout === 'column' || opts.groupLayout === 'grid') ? opts.groupLayout : 'free',
       parentGroupId: null,
-      title: opts.title || 'Block', html: opts.html || '<p><br></p>',
-      tables: opts.tables || [], images: opts.images || [], audios: [], sketches: opts.sketches || [],
+      title: opts.title || t('defaultBlockTitle'), html: opts.html || '<p><br></p>',
+      tables: cloneEmbeddedItemsWithNewIds(opts.tables),
+      images: cloneEmbeddedItemsWithNewIds(opts.images),
+      audios: [],
+      sketches: cloneEmbeddedItemsWithNewIds(opts.sketches),
       bgColor: opts.bgColor || '', textColor: opts.textColor || '', borderColor: opts.borderColor || '', borderWidth: opts.borderWidth ?? 2, highlightColor: opts.highlightColor || '',
       updatedAt: nowStr()
     };
@@ -3093,7 +3448,7 @@
 
   function ensureTargetBlock() {
     const c = getActiveCanvas(); let b = c.blocks.find((x) => x.id === selectedBlockId) || c.blocks[0];
-    if (!b) b = spawnBlock({ title: 'New Block', html: '' });
+    if (!b) b = spawnBlock({ title: t('defaultBlockTitle'), html: '' });
     return b;
   }
 
@@ -3156,7 +3511,7 @@
     $('#create-canvas-btn').onclick = () => { const c = createCanvasObject(); state.canvases.unshift(c); persistState(); openCanvas(c.id); };
     $('#tb-home').onclick = closeCanvasToMenu;
     if ($('#tb-hand')) $('#tb-hand').onclick = () => setHandMode(!handMode);
-    $('#tb-new-block').onclick = () => { if (handMode) return; pushUndo(); spawnBlock({ title: 'Block' }); renderWorkspace(); persistState(); };
+    $('#tb-new-block').onclick = () => { if (handMode) return; pushUndo(); spawnBlock({ title: t('defaultBlockTitle') }); renderWorkspace(); persistState(); };
     $('#tb-table').onclick = () => { if (handMode) return; pushUndo(); const b = ensureTargetBlock(); b.tables = b.tables || []; b.tables.push({ id: uid(), gridColor: '#9ca3af', rows: [['Header 1', 'Header 2', 'Header 3'], ['', '', ''], ['', '', '']] }); markBlockEdited(b); renderWorkspace(); persistState(); };
     $('#tb-connect').onclick = () => { if (handMode) return; connectMode = !connectMode; connectSource = null; $('#tb-connect').classList.toggle('active', connectMode); $('#workspace-view').classList.toggle('connect-mode', connectMode); };
     $('#tb-image').onclick = () => {
@@ -3298,6 +3653,12 @@
       }
     });
     window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && $('#app-dialog').classList.contains('hidden')) {
+        if ($$('.floating-panel:not(.richtext-bar):not(.multi-select-bar):not(.hidden)').length) {
+          closeAllPopovers();
+          return;
+        }
+      }
       if (e.key === 'Alt' && activeCanvasId) {
         $('#workspace-view').classList.add('xray-mode');
       }
@@ -3329,7 +3690,7 @@
     if (saved && Array.isArray(saved.canvases) && saved.canvases.length) {
       state = { lang: 'en', theme: 'light', customTemplates: [], driveClientId: '', deletedCanvasIds: [], ...saved };
       state.canvases = state.canvases.map((c) => F().normalizeImportedCanvas(c));
-      state.customTemplates = (state.customTemplates || []).map((tpl) => ({ ...tpl, isGroup: !!(tpl.isGroup || tpl.isSection), isSection: false }));
+      state.customTemplates = (state.customTemplates || []).map((tpl) => F().normalizeImportedTemplate(tpl));
     } else {
       if (saved && typeof saved === 'object') state = { ...state, ...saved };
       state.canvases = [createCanvasObject()];

@@ -5,11 +5,40 @@ window.GrimoireFeatures = (() => {
   let activeRecorder = null;
   let recordedChunks = [];
 
-  // === 0. БЕЗПЕКА ТА САНІТИЗАЦІЯ HTML / URL ===
+  // === 0. БЕЗПЕКА ТА САНІТИЗАЦІЯ HTML / URL / КОЛЬОРІВ ===
   function isSafeImageSrc(src) {
     if (typeof src !== 'string') return false;
     const trimmed = src.trim();
     return /^data:image\/(png|jpe?g|gif|webp|bmp);base64,/i.test(trimmed) || /^https?:\/\//i.test(trimmed) || /^\.?\//.test(trimmed);
+  }
+
+  function isSafeAudioSrc(src) {
+    if (typeof src !== 'string') return false;
+    const trimmed = src.trim();
+    return /^data:audio\/(webm|mp4|mpeg|mp3|ogg|wav|aac|x-m4a)(?:;\s*codecs=[a-z0-9,._+-]+)?;base64,/i.test(trimmed) || /^https?:\/\//i.test(trimmed) || /^\.?\//.test(trimmed);
+  }
+
+  function isSafeCssColor(col) {
+    if (typeof col !== 'string') return false;
+    const s = col.trim();
+    if (!s) return false;
+    if (/^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(s)) return true;
+    if (/^rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\)$/i.test(s)) return true;
+    if (/^hsla?\(\s*\d{1,3}(?:deg)?\s*,\s*\d{1,3}%\s*,\s*\d{1,3}%(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\)$/i.test(s)) return true;
+    return /^[a-z]{3,20}$/i.test(s) && !/^(expression|javascript|vbscript)$/i.test(s);
+  }
+
+  function sanitizeColor(col, fallback = '') {
+    return isSafeCssColor(col) ? col.trim() : fallback;
+  }
+
+  function isDangerousAttrUri(val) {
+    const clean = String(val || '').replace(/[\u0000-\u0020]+/g, '');
+    if (/^(javascript|vbscript):/i.test(clean)) return true;
+    if (/^data:/i.test(clean)) {
+      return !/^data:image\/(png|jpe?g|gif|webp|bmp);base64,/i.test(clean);
+    }
+    return false;
   }
 
   function sanitizeHtml(rawHtml) {
@@ -17,14 +46,14 @@ window.GrimoireFeatures = (() => {
     if (typeof DOMParser === 'function') {
       try {
         const doc = new DOMParser().parseFromString(rawHtml, 'text/html');
-        doc.querySelectorAll('script, iframe, object, embed, link, meta, base, form, style').forEach((el) => el.remove());
+        doc.querySelectorAll('script, iframe, object, embed, link, meta, base, form, style, applet').forEach((el) => el.remove());
         doc.querySelectorAll('*').forEach((el) => {
           Array.from(el.attributes).forEach((attr) => {
             const name = attr.name.toLowerCase();
             const val = (attr.value || '').trim();
-            if (name.startsWith('on')) {
+            if (name.startsWith('on') || name === 'srcdoc' || name === 'formaction') {
               el.removeAttribute(attr.name);
-            } else if ((name === 'href' || name === 'src' || name === 'xlink:href') && /^(javascript|vbscript|data:text\/html)/i.test(val)) {
+            } else if ((name === 'href' || name === 'src' || name === 'xlink:href' || name === 'action') && isDangerousAttrUri(val)) {
               el.removeAttribute(attr.name);
             }
           });
@@ -33,9 +62,10 @@ window.GrimoireFeatures = (() => {
       } catch {}
     }
     return rawHtml
-      .replace(/<\s*(script|iframe|object|embed|style|link|meta|base)[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, '')
-      .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-      .replace(/\b(href|src)\s*=\s*(['"])\s*(?:javascript|vbscript):[^'"]*\2/gi, '$1=$2#$2');
+      .replace(/<\s*(script|iframe|object|embed|style|link|meta|base|form|applet)[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, '')
+      .replace(/<\s*(script|iframe|object|embed|style|link|meta|base|form|applet)[^>]*\/?\s*>/gi, '')
+      .replace(/\s(?:on[a-z]+|srcdoc|formaction)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+      .replace(/\b(href|src|xlink:href|action)\s*=\s*(['"])\s*(?:javascript|vbscript|data\s*:\s*(?:text\/html|image\/svg\+xml))[^'"]*\2/gi, '$1=$2#$2');
   }
 
   // === 1. НАТИВНЕ ЗБЕРЕЖЕННЯ ФАЙЛІВ (ANDROID APK + WEB + WINDOWS) ===
@@ -317,15 +347,20 @@ window.GrimoireFeatures = (() => {
   function createAudioElement(b, aud, blockEl, onRemove) {
     const card = document.createElement('div');
     card.className = 'g-audio-card';
-    card.innerHTML = `
-      <audio controls src="${aud.src}"></audio>
-      <button class="icon-mini-btn" title="Delete"><svg ${SVG_ATTR} width="15" height="15"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg></button>
-    `;
-    card.querySelector('button').onclick = (e) => {
+    const audio = document.createElement('audio');
+    audio.controls = true;
+    if (isSafeAudioSrc(aud && aud.src)) audio.src = aud.src;
+    const delBtn = document.createElement('button');
+    delBtn.className = 'icon-mini-btn';
+    delBtn.title = 'Delete';
+    delBtn.innerHTML = `<svg ${SVG_ATTR} width="15" height="15"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg>`;
+    delBtn.onclick = (e) => {
       e.stopPropagation();
       b.audios = (b.audios || []).filter((x) => x.id !== aud.id);
       onRemove(b, blockEl);
     };
+    card.appendChild(audio);
+    card.appendChild(delBtn);
     return card;
   }
 
@@ -333,28 +368,31 @@ window.GrimoireFeatures = (() => {
   function createSketchElement(b, sk, blockEl, t, onChange, onDelete) {
     const wrap = document.createElement('div');
     wrap.className = 'g-sketch-wrap';
-    const penColor = sk.penColor || '#4f46e5';
-    const penSize = sk.penSize || 3;
+    const penColor = sanitizeColor(sk.penColor, '#4f46e5');
+    const penSize = Math.min(14, Math.max(1, Number(sk.penSize) || 3));
     wrap.innerHTML = `
       <div class="g-sketch-tools">
-        <input type="color" class="rt-color" value="${penColor}" title="Pen color">
-        <input type="range" min="1" max="14" value="${penSize}" style="width:64px">
+        <input type="color" class="rt-color" title="Pen color">
+        <input type="range" min="1" max="14" style="width:64px">
         <button class="ui-btn small" data-act="erase">${t('sketchEraser')}</button>
         <button class="ui-btn small" data-act="clear">${t('sketchClear')}</button>
         <button class="ui-btn small danger" data-act="del">✕</button>
       </div>
-      <canvas class="g-sketch-canvas" data-sketch-id="${sk.id}" width="520" height="200"></canvas>
+      <canvas class="g-sketch-canvas" width="520" height="200"></canvas>
     `;
     const canvas = wrap.querySelector('canvas');
+    canvas.dataset.sketchId = String(sk.id || '');
     const ctx = canvas.getContext('2d');
     const colorInp = wrap.querySelector('input[type="color"]');
     const sizeInp = wrap.querySelector('input[type="range"]');
+    colorInp.value = penColor;
+    sizeInp.value = String(penSize);
     let erasing = false;
     let drawing = false;
     let moved = false;
     let lastPt = null;
 
-    if (sk.dataUrl) {
+    if (sk.dataUrl && isSafeImageSrc(sk.dataUrl)) {
       const img = new Image();
       img.onload = () => ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
       img.src = sk.dataUrl;
@@ -433,35 +471,157 @@ window.GrimoireFeatures = (() => {
   }
 
   // === 7. БЕКАП ФАЙЛОМ (.grimoire) З ВАЛІДАЦІЄЮ ТА САНІТИЗАЦІЄЮ ===
+  function normalizeTableList(rawTables) {
+    if (!Array.isArray(rawTables)) return [];
+    return rawTables
+      .filter((tbl) => tbl && typeof tbl === 'object' && Array.isArray(tbl.rows))
+      .map((tbl) => {
+        const hasHtmlCells = !!tbl.hasHtmlCells;
+        const rows = tbl.rows
+          .filter((r) => Array.isArray(r))
+          .map((r) => r.map((cell) => (hasHtmlCells ? sanitizeHtml(String(cell ?? '')) : String(cell ?? ''))));
+        return {
+          ...tbl,
+          id: typeof tbl.id === 'string' && tbl.id.trim() ? tbl.id : ('tbl_' + Math.random().toString(36).slice(2, 10)),
+          gridColor: sanitizeColor(tbl.gridColor, '#9ca3af'),
+          hasHtmlCells,
+          readOnlyHeader: !!tbl.readOnlyHeader,
+          rows: rows.length ? rows : [['']]
+        };
+      });
+  }
+
+  function normalizeImageList(rawImages) {
+    if (!Array.isArray(rawImages)) return [];
+    return rawImages
+      .filter((im) => im && typeof im === 'object' && isSafeImageSrc(im.src))
+      .map((im) => ({
+        ...im,
+        id: typeof im.id === 'string' && im.id.trim() ? im.id : ('img_' + Math.random().toString(36).slice(2, 10)),
+        width: Math.min(2400, Math.max(40, Number(im.width) || 240)),
+        height: Number(im.height) > 0 ? Math.min(2400, Math.max(40, Number(im.height))) : 0,
+        radius: Math.min(120, Math.max(0, Number(im.radius) || 0)),
+        borderWidth: Math.min(20, Math.max(0, Number(im.borderWidth) || 0)),
+        borderColor: sanitizeColor(im.borderColor, '#4f46e5'),
+        fit: (im.fit === 'cover' || im.fit === 'fill') ? im.fit : 'contain'
+      }));
+  }
+
+  function normalizeSketchList(rawSketches) {
+    if (!Array.isArray(rawSketches)) return [];
+    return rawSketches
+      .filter((sk) => sk && typeof sk === 'object' && (!sk.dataUrl || isSafeImageSrc(sk.dataUrl)))
+      .map((sk) => ({
+        ...sk,
+        id: typeof sk.id === 'string' && sk.id.trim() ? sk.id : ('sk_' + Math.random().toString(36).slice(2, 10)),
+        dataUrl: sk.dataUrl || '',
+        penColor: sanitizeColor(sk.penColor, '#4f46e5'),
+        penSize: Math.min(14, Math.max(1, Number(sk.penSize) || 3))
+      }));
+  }
+
+  function normalizeAudioList(rawAudios) {
+    if (!Array.isArray(rawAudios)) return [];
+    return rawAudios
+      .filter((aud) => aud && typeof aud === 'object' && isSafeAudioSrc(aud.src))
+      .map((aud) => ({
+        ...aud,
+        id: typeof aud.id === 'string' && aud.id.trim() ? aud.id : ('aud_' + Math.random().toString(36).slice(2, 10)),
+        src: aud.src.trim()
+      }));
+  }
+
+  function normalizeImportedTemplate(tpl) {
+    const { shapes: _dropShapes, ...rest } = tpl;
+    return {
+      ...rest,
+      id: typeof tpl.id === 'string' ? tpl.id : ('tpl_' + Math.random().toString(36).slice(2, 10)),
+      title: typeof tpl.title === 'string' ? tpl.title : 'Template',
+      isGroup: !!(tpl.isGroup || tpl.isSection),
+      isSection: false,
+      html: sanitizeHtml(typeof tpl.html === 'string' ? tpl.html : ''),
+      tables: normalizeTableList(tpl.tables),
+      images: normalizeImageList(tpl.images),
+      sketches: normalizeSketchList(tpl.sketches),
+      bgColor: sanitizeColor(tpl.bgColor, ''),
+      textColor: sanitizeColor(tpl.textColor, ''),
+      borderColor: sanitizeColor(tpl.borderColor, ''),
+      highlightColor: sanitizeColor(tpl.highlightColor, ''),
+      borderWidth: Math.min(20, Math.max(0, Number(tpl.borderWidth ?? 2) || 0))
+    };
+  }
+
   function normalizeImportedCanvas(rc) {
     const blocks = rc.blocks
-      .filter((b) => b && typeof b === 'object' && typeof b.id === 'string')
-      .map((b) => ({
-        ...b,
-        x: Number.isFinite(Number(b.x)) ? Number(b.x) : 40,
-        y: Number.isFinite(Number(b.y)) ? Number(b.y) : 80,
-        width: b.width === 'auto' ? 'auto' : (Number.isFinite(Number(b.width)) ? Math.max(160, Number(b.width)) : 300),
-        height: b.height === 'auto' ? 'auto' : (Number.isFinite(Number(b.height)) ? Math.max(90, Number(b.height)) : 'auto'),
-        title: typeof b.title === 'string' ? b.title : '',
-        html: sanitizeHtml(typeof b.html === 'string' ? b.html : ''),
-        tables: Array.isArray(b.tables) ? b.tables : [],
-        images: Array.isArray(b.images) ? b.images.filter((im) => im && isSafeImageSrc(im.src)) : [],
-        shapes: Array.isArray(b.shapes) ? b.shapes : [],
-        audios: Array.isArray(b.audios) ? b.audios : [],
-        sketches: Array.isArray(b.sketches) ? b.sketches : [],
-        isGroup: !!(b.isGroup || b.isSection),
-        isSection: false,
-        groupLayout: (b.groupLayout === 'column' || b.groupLayout === 'grid') ? b.groupLayout : 'free',
-        parentGroupId: typeof b.parentGroupId === 'string' ? b.parentGroupId : null
-      }));
+      .filter((b) => b && typeof b === 'object' && typeof b.id === 'string' && b.id.trim())
+      .map((b) => {
+        const { shapes: _dropShapes, ...restB } = b;
+        return {
+          ...restB,
+          x: Number.isFinite(Number(b.x)) ? Number(b.x) : 40,
+          y: Number.isFinite(Number(b.y)) ? Number(b.y) : 80,
+          width: b.width === 'auto' ? 'auto' : (Number.isFinite(Number(b.width)) ? Math.min(2400, Math.max(160, Number(b.width))) : 300),
+          height: b.height === 'auto' ? 'auto' : (Number.isFinite(Number(b.height)) ? Math.min(2400, Math.max(90, Number(b.height))) : 'auto'),
+          title: typeof b.title === 'string' ? b.title : '',
+          html: sanitizeHtml(typeof b.html === 'string' ? b.html : ''),
+          tables: normalizeTableList(b.tables),
+          images: normalizeImageList(b.images),
+          audios: normalizeAudioList(b.audios),
+          sketches: normalizeSketchList(b.sketches),
+          bgColor: sanitizeColor(b.bgColor, ''),
+          textColor: sanitizeColor(b.textColor, ''),
+          borderColor: sanitizeColor(b.borderColor, ''),
+          highlightColor: sanitizeColor(b.highlightColor, ''),
+          borderWidth: Math.min(20, Math.max(0, Number(b.borderWidth ?? 2) || 0)),
+          isGroup: !!(b.isGroup || b.isSection),
+          isSection: false,
+          groupLayout: (b.groupLayout === 'column' || b.groupLayout === 'grid') ? b.groupLayout : 'free',
+          parentGroupId: typeof b.parentGroupId === 'string' ? b.parentGroupId : null
+        };
+      });
+
+    const validSides = new Set(['top', 'right', 'bottom', 'left']);
+    const connections = Array.isArray(rc.connections)
+      ? rc.connections
+        .filter((cn) => cn && typeof cn === 'object' && cn.from && cn.to && typeof cn.from.blockId === 'string' && typeof cn.to.blockId === 'string')
+        .map((cn) => ({
+          ...cn,
+          id: (typeof cn.id === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(cn.id)) ? cn.id : ('cn_' + Math.random().toString(36).slice(2, 10)),
+          from: { blockId: cn.from.blockId, side: validSides.has(cn.from.side) ? cn.from.side : 'right' },
+          to: { blockId: cn.to.blockId, side: validSides.has(cn.to.side) ? cn.to.side : 'left' },
+          curved: cn.curved !== false,
+          style: (cn.style === 'dashed' || cn.style === 'dotted') ? cn.style : 'solid',
+          thickness: Math.min(10, Math.max(1, Number(cn.thickness) || 2)),
+          arrow: cn.arrow !== false,
+          color: sanitizeColor(cn.color, '#4f46e5'),
+          label: typeof cn.label === 'string' ? cn.label : '',
+          bendOffset: (cn.bendOffset && typeof cn.bendOffset === 'object')
+            ? { x: Number(cn.bendOffset.x) || 0, y: Number(cn.bendOffset.y) || 0 }
+            : { x: 0, y: 0 }
+        }))
+      : [];
+
+    let safeIcon = { type: 'char', value: 'G', bg: '#4f46e5' };
+    if (rc.icon && typeof rc.icon === 'object') {
+      const safeBg = sanitizeColor(rc.icon.bg, '#4f46e5');
+      if (rc.icon.type === 'image' && isSafeImageSrc(rc.icon.value)) {
+        safeIcon = { type: 'image', value: rc.icon.value.trim() };
+      } else if (rc.icon.type === 'color') {
+        safeIcon = { type: 'color', bg: safeBg };
+      } else {
+        safeIcon = { type: 'char', value: typeof rc.icon.value === 'string' && rc.icon.value ? rc.icon.value.slice(0, 2) : 'G', bg: safeBg };
+      }
+    }
+
     return {
       ...rc,
       name: typeof rc.name === 'string' && rc.name.trim() ? rc.name : 'Untitled Canvas',
+      icon: safeIcon,
       viewport: (rc.viewport && typeof rc.viewport === 'object')
-        ? { x: Number(rc.viewport.x) || 0, y: Number(rc.viewport.y) || 0, zoom: Number(rc.viewport.zoom) || 1 }
+        ? { x: Number(rc.viewport.x) || 0, y: Number(rc.viewport.y) || 0, zoom: Math.min(3, Math.max(0.2, Number(rc.viewport.zoom) || 1)) }
         : { x: 0, y: 0, zoom: 1 },
       blocks,
-      connections: Array.isArray(rc.connections) ? rc.connections : []
+      connections
     };
   }
 
@@ -487,7 +647,7 @@ window.GrimoireFeatures = (() => {
         const validTemplates = Array.isArray(importedState.customTemplates)
           ? importedState.customTemplates
             .filter((tpl) => tpl && typeof tpl === 'object' && typeof tpl.id === 'string')
-            .map((tpl) => ({ ...tpl, isGroup: !!(tpl.isGroup || tpl.isSection), isSection: false, html: sanitizeHtml(typeof tpl.html === 'string' ? tpl.html : '') }))
+            .map(normalizeImportedTemplate)
           : [];
 
         validCanvases.forEach((rc) => {
@@ -910,6 +1070,9 @@ window.GrimoireFeatures = (() => {
 
   return {
     isSafeImageSrc,
+    isSafeAudioSrc,
+    isSafeCssColor,
+    sanitizeColor,
     sanitizeHtml,
     saveDataUrlOrText,
     readImageAsOptimizedDataUrl,
@@ -921,6 +1084,7 @@ window.GrimoireFeatures = (() => {
     toggleVoiceRecord,
     createAudioElement,
     createSketchElement,
+    normalizeImportedTemplate,
     normalizeImportedCanvas,
     exportBackup,
     importBackupFile,

@@ -1,11 +1,11 @@
-const CACHE_NAME = 'grimoire-v2.6';
+const CACHE_NAME = 'grimoire-v2.11';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css',
-  './i18n.js',
-  './features.js',
-  './app.js',
+  './styles.css?v=2.11',
+  './i18n.js?v=2.11',
+  './features.js?v=2.11',
+  './app.js?v=2.11',
   './manifest.json',
   './logo.png'
 ];
@@ -39,19 +39,36 @@ self.addEventListener('activate', (e) => {
   self.clients.claim();
 });
 
+function fetchWithTimeout(request, timeoutMs = 2000) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Network timeout')), timeoutMs);
+    fetch(request, { cache: 'no-cache' }).then((resp) => {
+      clearTimeout(timer);
+      resolve(resp);
+    }, (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+  });
+}
+
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
   const url = new URL(e.request.url);
   if (url.origin !== self.location.origin) return;
   e.respondWith(
-    fetch(e.request).then((resp) => {
+    fetchWithTimeout(e.request, 2000).then((resp) => {
       if (resp && resp.ok) {
         const clone = resp.clone();
         caches.open(CACHE_NAME).then((cache) => cache.put(e.request, clone)).catch(() => {});
       }
       return resp;
     }).catch(() =>
-      caches.match(e.request).then((cached) => cached || caches.match('./index.html'))
+      caches.match(e.request).then((cached) => {
+        if (cached) return cached;
+        if (e.request.mode === 'navigate') return caches.match('./index.html');
+        return new Response('', { status: 504, statusText: 'Offline' });
+      })
     )
   );
 });

@@ -279,7 +279,8 @@ html[data-theme="dark"] .g-block.is-group.is-nested-group {
 .g-block.collapsed { min-height: 0 !important; height: auto !important; }
 .g-block.collapsed .g-block-body, .g-block.collapsed .g-block-timestamp { display: none; }
 .g-block.collapsed .rh-n, .g-block.collapsed .rh-s, .g-block.collapsed .rh-nw, .g-block.collapsed .rh-ne, .g-block.collapsed .rh-sw, .g-block.collapsed .rh-se { display: none; }
-.g-block.fixed-h > .g-block-header { max-height: calc(100% - 26px); overflow-y: auto; scrollbar-width: thin; }
+.g-block.fixed-h > .g-block-header,
+.g-block.clamped-h > .g-block-header { max-height: calc(100% - 26px); overflow-y: auto; scrollbar-width: thin; }
 
 /* ВІЗУАЛЬНІ ГРАНИЦІ ПРИ РОЗТЯГУВАННІ */
 .g-block.resizing { box-shadow: 0 0 0 2px var(--accent), 0 0 24px var(--accent-soft); }
@@ -350,7 +351,8 @@ html[data-theme="dark"] .g-block.is-group.is-nested-group {
   max-height: 100%;
 }
 
-.g-block.fixed-h .g-img-wrap.auto-img-h {
+.g-block.fixed-h .g-img-wrap.auto-img-h,
+.g-block.clamped-h .g-img-wrap.auto-img-h {
   max-height: 100%;
 }
 
